@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "ANS sealed identity event (V2)",
-  "description": "Conformance schema for a sealed Verified-Identity Transparency-Log entry (the IDENTITY_* event family). Mirrors ANS-0 §8.1 and the producer payload the RA POSTs to POST /v1/internal/identities/event. Sealed shapes are append-only-forever: the five eventType tokens, the field set, and the per-type required-field matrix are the wire contract. The strict, conformance-critical constraints live on IdentityEvent (the producer-authored, JCS-canonicalized inner event); the envelope status is TL-assigned and intentionally permissive here. NOTE: the keys[]/ProvenKey shape below is the verbatim-verification-method seal used by the JWS-scheme kinds (did:web, did:key). The postponed `lei` kind will seal a thumbprint-only variant (subject AID + key thumbprint, no verificationMethod) — that is a future schema amendment, not covered by this revision. Likewise, the postponed `ens` kind will seal an account-based variant (a blockchainAccountId verification method plus an Ethereum signedProof/proofEncoding, no JWK/multibase key) — also a future schema amendment, not covered by this revision.",
+  "description": "Conformance schema for a sealed Verified-Identity Transparency-Log entry (the IDENTITY_* event family). Mirrors ANS-0 §8.1 and the producer payload the RA POSTs to POST /v1/internal/identities/event. Sealed shapes are append-only-forever: the five eventType tokens, the field set, and the per-type required-field matrix are the wire contract. The strict, conformance-critical constraints live on IdentityEvent (the producer-authored, JCS-canonicalized inner event); the envelope status is TL-assigned and intentionally permissive here. NOTE: the keys[]/ProvenKey shape below is the verbatim-verification-method seal used by the JWS-scheme kinds (did:web, did:key). The postponed `lei` kind will seal a thumbprint-only variant (subject AID + key thumbprint, no verificationMethod) — that is a future schema amendment, not covered by this revision. The `ens` kind seals the account-based AccountProvenKey variant (a blockchainAccountId verification method plus an Ethereum signedProof and its proofEncoding, no JWK/multibase key), required for ens proof events.",
   "type": "object",
   "required": ["payload", "schemaVersion", "signature", "status"],
   "additionalProperties": false,
@@ -59,7 +59,7 @@
         "keys": {
           "type": "array",
           "minItems": 1,
-          "items": { "$ref": "#/definitions/ProvenKey" },
+          "items": { "oneOf": [{ "$ref": "#/definitions/ProvenKey" }, { "$ref": "#/definitions/AccountProvenKey" }] },
           "description": "The proven key set; one entry per key the registrant proved possession of. Required (non-empty) on the proof events."
         },
         "previousValue": { "type": "string", "description": "Pre-rotation identifier value (IDENTITY_UPDATED)." },
@@ -87,6 +87,11 @@
           "comment": "Link events carry a non-empty ansIds batch.",
           "if": { "properties": { "eventType": { "enum": ["IDENTITY_LINKED", "IDENTITY_UNLINKED"] } } },
           "then": { "required": ["ansIds"], "properties": { "ansIds": { "minItems": 1 } } }
+        },
+        {
+          "comment": "ens proof events seal account-based keys.",
+          "if": { "required": ["kind"], "properties": { "kind": { "const": "ens" } } },
+          "then": { "properties": { "keys": { "items": { "$ref": "#/definitions/AccountProvenKey" } } } }
         },
         {
           "comment": "Non-link events never name agents: ansIds is absent or empty.",
@@ -121,6 +126,36 @@
           "type": "string",
           "minLength": 1,
           "description": "The compact JWS the registrant submitted over the served IdentityProofInput (its payload segment equals the served signingInput verbatim)."
+        }
+      }
+    },
+    "AccountProvenKey": {
+      "type": "object",
+      "description": "The account-based seal shape (the ens kind; ens identity profile §4): the resolved owner account as a CAIP-10 verification method, the owner's Ethereum signature over the served signingInput, and its framing.",
+      "required": ["verificationMethod", "signedProof", "proofEncoding"],
+      "additionalProperties": false,
+      "properties": {
+        "verificationMethod": {
+          "type": "object",
+          "description": "Built from the resolved owner: id \"ens:<name>#owner\", controller \"ens:<name>\", and the owner as a CAIP-10 blockchainAccountId with an EIP-55 checksummed address.",
+          "required": ["id", "type", "controller", "blockchainAccountId"],
+          "additionalProperties": false,
+          "properties": {
+            "id": { "type": "string", "minLength": 1 },
+            "type": { "const": "EcdsaSecp256k1RecoveryMethod2020" },
+            "controller": { "type": "string", "minLength": 1 },
+            "blockchainAccountId": { "type": "string", "pattern": "^eip155:[1-9][0-9]*:0x[0-9a-fA-F]{40}$" }
+          }
+        },
+        "signedProof": {
+          "type": "string",
+          "pattern": "^0x([0-9a-f]{2})+$",
+          "description": "The owner's Ethereum signature as lowercase 0x-hex of the submitted bytes: 65 bytes ([R || S || v], v in {27, 28}, low-S) from an EOA, or the owner contract's ERC-1271 signature."
+        },
+        "proofEncoding": {
+          "type": "string",
+          "enum": ["eip191", "eip712"],
+          "description": "The signature's framing: EIP-191 personal_sign, or EIP-712 IdentityProof{string signingInput} typed data."
         }
       }
     }

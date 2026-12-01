@@ -3,8 +3,8 @@
 Status: DRAFT v1.0
 Profile: ens (Ethereum Name Service names)
 Core: [ANS-0: Identity](../ans-0-identity-anchor.md)
-Version: 0.1.0
-Date: 2026-07-27
+Version: 0.2.0
+Date: 2026-12-01
 Audience: implementers building an ANS-conformant Registration Authority
 
 An `ens` identity binds an ENS name to the Ethereum account that currently owns it. The
@@ -36,7 +36,9 @@ kind.
   registry walk (§2). Names whose ENS presence is resolver-only — for example DNS domains
   resolved through ENS via DNSSEC-gated resolution — have **no on-chain owner**: their control
   plane is the DNS zone, which ANS already proves through ACME (the
-  [fqdn profile](fqdn.md)), not this profile.
+  [fqdn profile](fqdn.md)), not this profile. Only names registered in ENSv2 are in scope: an
+  ENSv1 `.eth` name that has not been migrated is held in ENSv2 as a reservation with no owner,
+  so it and its subnames resolve to a zero owner until the holder migrates the name to ENSv2.
 - **Derived encodings** (DNS wire format for contract calls, labelhashes) are computed at call
   time and never stored or sealed.
 
@@ -58,11 +60,13 @@ checks, **in order** — every check clean before any seal:
 3. **Authoritative owner resolution** (verify time): the RA resolves the name's owner by the
    top-down registry walk — from the configured ENS root registry, descend one label at a time
    via `IRegistry.getSubregistry(label)` to the name's parent registry, confirm it supports
-   `IOwnedRegistry` (ERC-165), and read `findOwner(label)`. `UniversalResolverV2.findOwner(name)`
-   (DNS-encoded name) implements exactly this walk and is the RECOMMENDED entry point. The walk
+   `IOwnedRegistry` (ERC-165), and read `findOwner(label)`. `UniversalHelper.findExactOwner(name)`
+   (DNS-encoded name), deployed against the configured root registry, implements exactly this
+   walk and is the RECOMMENDED entry point. The walk
    starts from the deployment-configured root, so no registrant-supplied registry or resolver
    address is ever consulted, and a registry mounted outside the canonical hierarchy can never
-   answer. A zero owner — never registered, reserved, expired, or resolver-only ENS presence —
+   answer. A zero owner — never registered, reserved, not yet migrated from ENSv1 (§1), expired,
+   or resolver-only ENS presence —
    → `ENS_NAME_UNOWNED`. When the name's own parent registry is still reachable, the RA MAY
    refine a lapsed leaf to `ENS_NAME_EXPIRED` via that registry's `findExpiry(label)`
    (`ITemporalRegistry`, ERC-165-checkable — the expiry sibling of `findOwner`); an expired
@@ -75,9 +79,6 @@ checks, **in order** — every check clean before any seal:
    - **Contract account**: **ERC-1271** `isValidSignature(hash, signature)` via `eth_call`
      against the owner contract — the path by which multisig and smart-account owners (e.g.
      Safes) prove control.
-   - An ERC-6492-style universal validator (`isValidSig(signer, hash, signature)`) covers both
-     paths in one call and is the RECOMMENDED verification primitive; the ENS contracts
-     repository vendors this interface (`IUniversalSignatureValidator`).
    - The signer MUST be the owner itself. Holders of EAC roles on the name and ERC-1155-approved
      operators are **delegates**, not the owner, and are NOT acceptable signers — a
      records-management grant must never become an identity-grade credential. Failure →
@@ -96,6 +97,10 @@ IdentityProof { string signingInput }
 The wallet-visible `EIP712Domain` adds a second, human-inspectable domain separation on top of
 the `purpose` field inside `signingInput`; `chainId` binds the proof to the deployment's
 configured network (one deployment = one chain, mirroring `raId`).
+
+**Sealed form.** An EOA signature is 65 bytes `[R || S || v]` with `v` ∈ {27, 28} and low `s`
+(EIP-2); any other form → `ENS_SIGNATURE_INVALID`. The RA seals `encoding` as `proofEncoding`
+and the signature as lowercase `0x`-hex.
 
 ## 3. Key source and selection
 
@@ -214,7 +219,7 @@ exactly like the did:web fetcher (ANS-0 §13).
 | Code | Meaning |
 | --- | --- |
 | `ENS_BAD_FORMAT` | not ENSIP-15-normalizable, not a `.eth` name, or the bare `.eth` TLD (no label under it) |
-| `ENS_NAME_UNOWNED` | the registry walk resolves no current owner (never registered, reserved, expired, or resolver-only ENS presence) |
+| `ENS_NAME_UNOWNED` | the registry walk resolves no current owner (never registered, reserved, not yet migrated from ENSv1, expired, or resolver-only ENS presence) |
 | `ENS_NAME_EXPIRED` | refinement of `ENS_NAME_UNOWNED` when the parent registry's expiry shows a lapsed registration |
 | `ENS_SIGNATURE_INVALID` | signature fails validation against the resolved owner, or the signer is not the owner (role holders and operators are rejected); an owner contract that reverts or returns a non-affirming value under ERC-1271 is treated as invalid |
 | `ENS_CHAIN_UNAVAILABLE` | a chain read failed at the transport level (RPC error or timeout); retryable; no endpoint detail echoed |
@@ -232,26 +237,25 @@ exactly like the did:web fetcher (ANS-0 §13).
 supporting `ens` is optional, but an RA that enables it MUST perform every check in §2.
 
 **Status: Postponed (design of record).** The flow above is settled and its external surface is
-live (the ENS registry hierarchy, `UniversalResolverV2.findOwner`, and the universal
-signature-validation interface are deployed); the kind is disabled until an ENS owner-resolver
-and an Ethereum-signature verifier are wired and tested in the RA implementation, returning
-`IDENTIFIER_KIND_UNSUPPORTED` until then. Promotion to Active requires: ENSv2 live on the RA's
-configured chain, a pinned-RPC registry navigator behind the port, an Ethereum-signature verifier (EIP-712 + EIP-191 + ERC-1271;
-ERC-6492-style universal validation), an ENSIP-15 normalizer, tests against live chain reads,
+live (the ENS registry hierarchy and `UniversalHelper.findExactOwner` are deployed); the kind is
+disabled until an ENS owner-resolver and an Ethereum-signature verifier are wired and tested in
+the RA implementation, returning `IDENTIFIER_KIND_UNSUPPORTED` until then. Promotion to Active
+requires: ENSv2 live on the RA's configured chain, a pinned-RPC registry navigator behind the
+port, an Ethereum-signature verifier (EIP-712 + EIP-191 + ERC-1271), an ENSIP-15 normalizer,
+tests against live chain reads,
 the request/challenge/verify shapes below fixed in `api/api-spec-v2.yaml`, and
 the account-based seal shape fixed in `api/api-spec-tl-v2.yaml` /
 `api/identity-event-schema-v2.json`. The Ethereum
 signature verifier is shared with the deferred [`did:ethr`/`did:pkh`](did-ethr.md) kinds —
 promoting either substantially promotes both.
 
-## 10. Object schemas (postponed shapes)
+## 10. Object schemas
 
-`ens` is **Postponed**, so the shapes below are the design of record, **not** frozen wire. The
-implemented `VerifyControlRequest` is JWS-only and the machine schema
-[`api/identity-event-schema-v2.json`](../../api/identity-event-schema-v2.json) models the
-JWS-scheme verbatim-VM seal (`publicKeyJwk`/`publicKeyMultibase`); the Ethereum-signature
-request and the CAIP-10 account seal below are a **future amendment**, recorded here so the
-contract is settled before the kind ships.
+The request and seal shapes below are defined in
+[`api/api-spec-v2.yaml`](../../api/api-spec-v2.yaml) (`ethSignature`),
+[`api/api-spec-tl-v2.yaml`](../../api/api-spec-tl-v2.yaml) (`proofEncoding`), and
+[`api/identity-event-schema-v2.json`](../../api/identity-event-schema-v2.json)
+(`AccountProvenKey`).
 
 **Register** — `POST /v2/ans/identities` with the bare identifier:
 
@@ -279,16 +283,16 @@ owner as a CAIP-10 account):
 }
 ```
 
-**verify-control (postponed, non-JOSE)** — one Ethereum signature over the served signing input
-from the name's current owner (`encoding` names the framing; contract-account signatures use the
-same envelope and are validated via ERC-1271):
+**verify-control (non-JOSE)** — one Ethereum signature over the served signing input from the
+name's current owner (`encoding` names the framing; contract-account signatures use the same
+envelope and are validated via ERC-1271):
 
 ```json
 { "ethSignature": { "encoding": "eip712", "signature": "0x<65-byte signature hex>" } }
 ```
 
-**Sealed proven key (postponed)** — the proof event records the derived CAIP-10 account method
-(§4) plus the submitted signature:
+**Sealed proven key** — the proof event records the derived CAIP-10 account method (§4) plus the
+submitted signature in sealed form (§2):
 
 ```json
 {

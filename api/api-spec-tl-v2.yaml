@@ -1282,12 +1282,12 @@ components:
         identityId: { type: string, description: "UUIDv7 — the identity stream key" }
         kind:
           type: string
-          enum: ['did:web', 'did:key', 'lei']
+          enum: ['did:web', 'did:key', 'lei', 'ens']
         value:      { type: string, example: "did:web:identity.acme-corp.com" }
         providerId: { type: string, description: "The owning principal — the WHO's owner" }
         proofMethod:
           type: string
-          enum: [did-web-sig, did-key-sig, lei-vlei-acdc]
+          enum: [did-web-sig, did-key-sig, lei-vlei-acdc, ens-account-sig]
         eventType:
           type: string
           enum: [IDENTITY_VERIFIED, IDENTITY_UPDATED, IDENTITY_REVOKED, IDENTITY_LINKED, IDENTITY_UNLINKED]
@@ -1337,6 +1337,11 @@ components:
         already the authoritative key history. Seal verbatim what
         has no other tamper-evident home; commit minimally where one
         exists.
+
+        The `ens` kind seals an account-based variant (`ens` identity
+        profile §4): `verificationMethod` carries the resolved owner as
+        a CAIP-10 `blockchainAccountId`, `signedProof` is the owner's
+        Ethereum signature, and `proofEncoding` names its framing.
       required: [verificationMethod, signedProof]
       properties:
         verificationMethod:
@@ -1349,7 +1354,13 @@ components:
             publicKeyJwk: { kty: OKP, crv: Ed25519, x: "0-e2i2_..." }
         signedProof:
           type: string
-          description: The compact JWS over the served IdentityProofInput
+          description: |
+            The compact JWS over the served IdentityProofInput, or for
+            `ens` the owner's Ethereum signature as lowercase 0x-hex.
+        proofEncoding:
+          type: string
+          enum: ['eip191', 'eip712']
+          description: The framing of an `ens` signedProof; omitted for JWS kinds.
 
     LinkedIdentityView:
       type: object
@@ -1362,7 +1373,7 @@ components:
       required: [identityId, kind, value, identityStatus]
       properties:
         identityId:     { type: string }
-        kind:           { type: string, enum: ['did:web', 'did:key', 'lei'] }
+        kind:           { type: string, enum: ['did:web', 'did:key', 'lei', 'ens'] }
         value:          { type: string }
         identityStatus:
           type: string
