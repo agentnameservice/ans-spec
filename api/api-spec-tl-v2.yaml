@@ -1293,18 +1293,14 @@ components:
           enum: [IDENTITY_VERIFIED, IDENTITY_UPDATED, IDENTITY_REVOKED, IDENTITY_LINKED, IDENTITY_UNLINKED]
         keys:
           type: array
+          items: {}
+          minItems: 1
           description: |
-            The proven key set — sealed self-verifyingly: each entry
-            quotes the DID document's verification method VERBATIM
-            alongside the registrant's signed proof. `ens` entries
-            carry exactly one AccountProvenKey and every other kind
-            carries ProvenKey; the JSON Schema
-            (`identity-event-schema-v2.json`) enforces the
-            kind-to-shape rule.
-          items:
-            anyOf:
-              - $ref: '#/components/schemas/ProvenKey'
-              - $ref: '#/components/schemas/AccountProvenKey'
+            The proven key set — sealed self-verifyingly for JWS
+            schemes: each entry quotes the DID document's verification
+            method VERBATIM alongside the registrant's signed proof.
+            When present, `ens` carries exactly one AccountProvenKey
+            and every other kind carries ProvenKey entries.
         ansIds:
           type: array
           description: Linked agents' ids (IDENTITY_LINKED / IDENTITY_UNLINKED only)
@@ -1314,6 +1310,34 @@ components:
         revokedAt:     { type: string, format: date-time }
         raId:          { type: string, example: "ans-ra-local" }
         timestamp:     { type: string, format: date-time }
+      oneOf:
+        - properties:
+            kind: { enum: ['ens'] }
+            proofMethod: { enum: [ens-account-sig] }
+            keys:
+              maxItems: 1
+              items:
+                $ref: '#/components/schemas/AccountProvenKey'
+        - properties:
+            kind: { enum: ['did:web', 'did:key', 'lei'] }
+            keys:
+              items:
+                allOf:
+                  - $ref: '#/components/schemas/ProvenKey'
+                additionalProperties: false
+                properties:
+                  verificationMethod:
+                    required: [id]
+                    anyOf:
+                      - required: [publicKeyJwk]
+                      - required: [publicKeyMultibase]
+                    properties:
+                      id: { type: string, minLength: 1 }
+                      type: { type: string }
+                      controller: { type: string }
+                      publicKeyJwk: { type: object }
+                      publicKeyMultibase: { type: string }
+                  signedProof: { minLength: 1 }
 
     ProvenKey:
       type: object
@@ -1366,15 +1390,23 @@ components:
         Ethereum signature, `proofEncoding` names its framing, and
         `signingInput` is the served signingInput the owner signed.
       required: [verificationMethod, signedProof, proofEncoding, signingInput]
+      additionalProperties: false
       properties:
         verificationMethod:
           type: object
           description: The resolved owner account as a verification method
+          required: [id, type, controller, blockchainAccountId]
+          additionalProperties: false
+          properties:
+            id: { type: string, minLength: 1 }
+            type: { type: string, enum: [EcdsaSecp256k1RecoveryMethod2020] }
+            controller: { type: string, minLength: 1 }
+            blockchainAccountId: { type: string, pattern: '^eip155:[1-9][0-9]*:0x[0-9a-fA-F]{40}$' }
           example:
             id: ens:acme-corp.eth#owner
             type: EcdsaSecp256k1RecoveryMethod2020
             controller: ens:acme-corp.eth
-            blockchainAccountId: eip155:1:0x1234…abcd
+            blockchainAccountId: eip155:1:0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed
         signedProof:
           type: string
           pattern: '^0x([0-9a-f]{2})*$'
