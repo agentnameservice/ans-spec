@@ -1296,9 +1296,15 @@ components:
           description: |
             The proven key set — sealed self-verifyingly: each entry
             quotes the DID document's verification method VERBATIM
-            alongside the registrant's signed proof.
+            alongside the registrant's signed proof. `ens` entries
+            carry exactly one AccountProvenKey and every other kind
+            carries ProvenKey; the JSON Schema
+            (`identity-event-schema-v2.json`) enforces the
+            kind-to-shape rule.
           items:
-            $ref: '#/components/schemas/ProvenKey'
+            anyOf:
+              - $ref: '#/components/schemas/ProvenKey'
+              - $ref: '#/components/schemas/AccountProvenKey'
         ansIds:
           type: array
           description: Linked agents' ids (IDENTITY_LINKED / IDENTITY_UNLINKED only)
@@ -1337,12 +1343,6 @@ components:
         already the authoritative key history. Seal verbatim what
         has no other tamper-evident home; commit minimally where one
         exists.
-
-        The `ens` kind seals an account-based variant (`ens` identity
-        profile §4): `verificationMethod` carries the resolved owner as
-        a CAIP-10 `blockchainAccountId`, `signedProof` is the owner's
-        Ethereum signature, `proofEncoding` names its framing, and
-        `signingInput` is the served signingInput the owner signed.
       required: [verificationMethod, signedProof]
       properties:
         verificationMethod:
@@ -1355,19 +1355,38 @@ components:
             publicKeyJwk: { kty: OKP, crv: Ed25519, x: "0-e2i2_..." }
         signedProof:
           type: string
-          description: |
-            The compact JWS over the served IdentityProofInput, or for
-            `ens` the owner's Ethereum signature as lowercase 0x-hex.
+          description: The compact JWS over the served IdentityProofInput
+
+    AccountProvenKey:
+      type: object
+      description: |
+        The account-based seal shape of the `ens` kind (`ens` identity
+        profile §4): `verificationMethod` carries the resolved owner as
+        a CAIP-10 `blockchainAccountId`, `signedProof` is the owner's
+        Ethereum signature, `proofEncoding` names its framing, and
+        `signingInput` is the served signingInput the owner signed.
+      required: [verificationMethod, signedProof, proofEncoding, signingInput]
+      properties:
+        verificationMethod:
+          type: object
+          description: The resolved owner account as a verification method
+          example:
+            id: ens:acme-corp.eth#owner
+            type: EcdsaSecp256k1RecoveryMethod2020
+            controller: ens:acme-corp.eth
+            blockchainAccountId: eip155:1:0x1234…abcd
+        signedProof:
+          type: string
+          pattern: '^0x([0-9a-f]{2})+$'
+          description: The owner's Ethereum signature as lowercase 0x-hex.
         proofEncoding:
           type: string
           enum: ['eip191', 'eip712']
-          description: The framing of an `ens` signedProof; omitted for JWS kinds.
+          description: The framing of the signedProof.
         signingInput:
           type: string
           pattern: '^[A-Za-z0-9_-]+$'
-          description: |
-            `ens` only: the served signingInput (base64url, unpadded),
-            verbatim; omitted for JWS kinds.
+          description: The served signingInput (base64url, unpadded), verbatim.
 
     LinkedIdentityView:
       type: object

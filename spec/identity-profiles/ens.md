@@ -258,7 +258,7 @@ promoting either substantially promotes both.
 
 The request and seal shapes below are defined in
 [`api/api-spec-v2.yaml`](../../api/api-spec-v2.yaml) (`ethSignature`),
-[`api/api-spec-tl-v2.yaml`](../../api/api-spec-tl-v2.yaml) (`proofEncoding`, `signingInput`), and
+[`api/api-spec-tl-v2.yaml`](../../api/api-spec-tl-v2.yaml) (`AccountProvenKey`), and
 [`api/identity-event-schema-v2.json`](../../api/identity-event-schema-v2.json)
 (`AccountProvenKey`).
 

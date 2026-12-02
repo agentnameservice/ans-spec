@@ -441,8 +441,8 @@ before signing, keyed by `identityId` — carries:
 
 A **`ProvenKey`** is `{verificationMethod, signedProof}`: the `verificationMethod` is the source's
 object quoted verbatim (§8.4), and `signedProof` is the registrant's compact JWS over the served
-`IdentityProofInput` (the `lei` thumbprint-only variant is the documented exception — see the lei
-profile). Worked `IDENTITY_VERIFIED` example (a `did:web` identity with one proven P-256 key):
+`IdentityProofInput` (the `lei` thumbprint-only variant and the `ens` account-based variant are the
+documented exceptions — see those profiles). Worked `IDENTITY_VERIFIED` example (a `did:web` identity with one proven P-256 key):
 
 ```json
 {

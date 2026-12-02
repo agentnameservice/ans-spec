@@ -59,7 +59,6 @@
         "keys": {
           "type": "array",
           "minItems": 1,
-          "items": { "oneOf": [{ "$ref": "#/definitions/ProvenKey" }, { "$ref": "#/definitions/AccountProvenKey" }] },
           "description": "The proven key set; one entry per key the registrant proved possession of. Required (non-empty) on the proof events."
         },
         "previousValue": { "type": "string", "description": "Pre-rotation identifier value (IDENTITY_UPDATED)." },
@@ -89,9 +88,15 @@
           "then": { "required": ["ansIds"], "properties": { "ansIds": { "minItems": 1 } } }
         },
         {
-          "comment": "ens proof events seal account-based keys.",
+          "comment": "The key shape follows the kind: ens proof events seal exactly one account-based key; every other kind seals ProvenKey entries.",
           "if": { "required": ["kind"], "properties": { "kind": { "const": "ens" } } },
-          "then": { "properties": { "keys": { "items": { "$ref": "#/definitions/AccountProvenKey" } } } }
+          "then": {
+            "properties": {
+              "proofMethod": { "const": "ens-account-sig" },
+              "keys": { "maxItems": 1, "items": { "$ref": "#/definitions/AccountProvenKey" } }
+            }
+          },
+          "else": { "properties": { "keys": { "items": { "$ref": "#/definitions/ProvenKey" } } } }
         },
         {
           "comment": "Non-link events never name agents: ansIds is absent or empty.",
