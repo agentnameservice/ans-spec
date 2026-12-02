@@ -132,7 +132,7 @@
     "AccountProvenKey": {
       "type": "object",
       "description": "The account-based seal shape (the ens kind; ens identity profile §4): the resolved owner account as a CAIP-10 verification method, the owner's Ethereum signature over the served signingInput, and its framing.",
-      "required": ["verificationMethod", "signedProof", "proofEncoding"],
+      "required": ["verificationMethod", "signedProof", "proofEncoding", "signingInput"],
       "additionalProperties": false,
       "properties": {
         "verificationMethod": {
@@ -156,6 +156,11 @@
           "type": "string",
           "enum": ["eip191", "eip712"],
           "description": "The signature's framing: EIP-191 personal_sign, or EIP-712 IdentityProof{string signingInput} typed data."
+        },
+        "signingInput": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]+$",
+          "description": "The served signingInput (base64url, unpadded), verbatim — the string the owner signed."
         }
       }
     }

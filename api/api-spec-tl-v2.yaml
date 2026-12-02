@@ -1341,7 +1341,8 @@ components:
         The `ens` kind seals an account-based variant (`ens` identity
         profile §4): `verificationMethod` carries the resolved owner as
         a CAIP-10 `blockchainAccountId`, `signedProof` is the owner's
-        Ethereum signature, and `proofEncoding` names its framing.
+        Ethereum signature, `proofEncoding` names its framing, and
+        `signingInput` is the served signingInput the owner signed.
       required: [verificationMethod, signedProof]
       properties:
         verificationMethod:
@@ -1361,6 +1362,12 @@ components:
           type: string
           enum: ['eip191', 'eip712']
           description: The framing of an `ens` signedProof; omitted for JWS kinds.
+        signingInput:
+          type: string
+          pattern: '^[A-Za-z0-9_-]+$'
+          description: |
+            `ens` only: the served signingInput (base64url, unpadded),
+            verbatim; omitted for JWS kinds.
 
     LinkedIdentityView:
       type: object

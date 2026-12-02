@@ -99,8 +99,8 @@ the `purpose` field inside `signingInput`; `chainId` binds the proof to the depl
 configured network (one deployment = one chain, mirroring `raId`).
 
 **Sealed form.** An EOA signature is 65 bytes `[R || S || v]` with `v` ∈ {27, 28} and low `s`
-(EIP-2); any other form → `ENS_SIGNATURE_INVALID`. The RA seals `encoding` as `proofEncoding`
-and the signature as lowercase `0x`-hex.
+(EIP-2); any other form → `ENS_SIGNATURE_INVALID`. The RA seals `encoding` as `proofEncoding`,
+the signature as lowercase `0x`-hex, and the served `signingInput` verbatim.
 
 ## 3. Key source and selection
 
@@ -133,7 +133,12 @@ the EIP-55 form.
 Registry state — records, expiry, roles, resolver configuration — is **referenced, never
 copied** into the seal: the ENS registry is the authoritative, externally-resolvable source, and
 a sealed copy would be one more thing that can disagree with it. The seal stores this verification method in
-full, alongside the proof; it is constructed from the resolved owner account. Verifiability from the badge alone differs by
+full, alongside the proof; it is constructed from the resolved owner account. To verify a sealed proof, a verifier decodes the sealed `signingInput` and requires its
+`identifier` to equal the event's `value`, its `identityId` to equal the event's `identityId`, its
+`raId` to equal the event's `raId` when the event carries one, its `scheme` to be `ens`, and its
+`purpose` to be `ans:identity-proof:v1`; it then recovers the signer (EOA) or calls ERC-1271
+(contract account) over the digest of the `signingInput` string under the sealed `proofEncoding`
+(§2), with the chain id taken from the `blockchainAccountId`. Verifiability from the badge alone differs by
 account type: an **EOA** proof re-verifies offline by signature recovery against the sealed
 `blockchainAccountId`, with no chain read. A **contract-account** proof (ERC-1271) was verified
 by the RA at proof time against then-current chain state, and the seal attests that verification;
@@ -253,7 +258,7 @@ promoting either substantially promotes both.
 
 The request and seal shapes below are defined in
 [`api/api-spec-v2.yaml`](../../api/api-spec-v2.yaml) (`ethSignature`),
-[`api/api-spec-tl-v2.yaml`](../../api/api-spec-tl-v2.yaml) (`proofEncoding`), and
+[`api/api-spec-tl-v2.yaml`](../../api/api-spec-tl-v2.yaml) (`proofEncoding`, `signingInput`), and
 [`api/identity-event-schema-v2.json`](../../api/identity-event-schema-v2.json)
 (`AccountProvenKey`).
 
@@ -292,7 +297,7 @@ envelope and are validated via ERC-1271):
 ```
 
 **Sealed proven key** — the proof event records the derived CAIP-10 account method (§4) plus the
-submitted signature in sealed form (§2):
+submitted signature in sealed form and the served `signingInput` (§2):
 
 ```json
 {
@@ -303,6 +308,7 @@ submitted signature in sealed form (§2):
     "blockchainAccountId": "eip155:1:0x1234…abcd"
   },
   "signedProof": "0x<65-byte signature hex>",
-  "proofEncoding": "eip712"
+  "proofEncoding": "eip712",
+  "signingInput": "<the served signingInput, verbatim>"
 }
 ```
