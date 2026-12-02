@@ -134,20 +134,25 @@ the EIP-55 form.
 
 Registry state — records, expiry, roles, resolver configuration — is **referenced, never
 copied** into the seal: the ENS registry is the authoritative, externally-resolvable source, and
-a sealed copy would be one more thing that can disagree with it. The seal stores this verification method in
-full, alongside the proof; it is constructed from the resolved owner account. To verify a sealed proof, a verifier decodes the sealed `signingInput` and requires its
+a sealed copy would be one more thing that can disagree with it. The seal stores this
+verification method in full, alongside the proof; it is constructed from the resolved owner
+account. Read `signedProof`, `proofEncoding`, and `signingInput` from the sealed proof event at
+the badge's `keysLogId`. If the badge's event has a different `logId`, fetch that proof event
+from the identity audit (ANS-0 §8.2) and verify its inclusion proof.
+
+To verify a sealed proof, a verifier decodes the sealed `signingInput` and requires its
 `identifier` to equal the event's `value`, its `identityId` to equal the event's `identityId`, its
 `raId` to equal the event's `raId` when the event carries one, its `scheme` to be `ens`, and its
-`purpose` to be `ans:identity-proof:v1`; it then recovers the signer (EOA) or calls ERC-1271
-(contract account) over the digest of the `signingInput` string under the sealed `proofEncoding`
-(§2), with the chain id taken from the `blockchainAccountId`. Verifiability from the badge alone differs by
-account type: an **EOA** proof re-verifies offline by signature recovery against the sealed
-`blockchainAccountId`, with no chain read. A **contract-account** proof (ERC-1271) was verified
-by the RA at proof time against then-current chain state, and the seal attests that verification;
-a third party re-checking via `eth_call` reads *current* state, so a later change to the account's
-signer set can make the re-check differ — that is a drift signal (§5), not evidence the original
-proof was invalid. For contract accounts the `type` member is nominal; the operative verification
-path is ERC-1271.
+`purpose` to be `ans:identity-proof:v1`. The verifier computes the digest of the `signingInput`
+string under the sealed `proofEncoding` (§2), with the chain id taken from the
+`blockchainAccountId`. If `signedProof` is 65 bytes and recovers to the sealed account, the
+proof verifies offline. Otherwise, check ERC-1271 `isValidSignature` on the sealed account over
+the same digest and require the magic value. The
+seal attests that the account owned the name at verify time and, for the ERC-1271 path, that the
+account affirmed the signature at that time. A third party re-checking via `eth_call` reads
+*current* state, so a later change to the account's signer set can make the re-check differ —
+that is a drift signal (§5), not evidence the original proof was invalid. For contract accounts
+the `type` member is nominal; the operative verification path is ERC-1271.
 
 ## 5. Freshness and monitoring
 
