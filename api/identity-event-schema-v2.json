@@ -154,8 +154,8 @@
         },
         "signedProof": {
           "type": "string",
-          "pattern": "^0x([0-9a-f]{2})+$",
-          "description": "The owner's Ethereum signature as lowercase 0x-hex of the submitted bytes: 65 bytes ([R || S || v], v in {27, 28}, low-S) from an EOA, or the owner contract's ERC-1271 signature."
+          "pattern": "^0x([0-9a-f]{2})*$",
+          "description": "The owner's Ethereum signature as lowercase 0x-hex of the submitted bytes: 65 bytes ([R || S || v], v in {27, 28}, low-S) from an EOA, or the owner contract's ERC-1271 signature, which MAY be empty (0x)."
         },
         "proofEncoding": {
           "type": "string",

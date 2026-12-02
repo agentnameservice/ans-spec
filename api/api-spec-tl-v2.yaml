@@ -1377,8 +1377,10 @@ components:
             blockchainAccountId: eip155:1:0x1234…abcd
         signedProof:
           type: string
-          pattern: '^0x([0-9a-f]{2})+$'
-          description: The owner's Ethereum signature as lowercase 0x-hex.
+          pattern: '^0x([0-9a-f]{2})*$'
+          description: |
+            The owner's Ethereum signature as lowercase 0x-hex; MAY be
+            empty (`0x`) for a contract-account owner.
         proofEncoding:
           type: string
           enum: ['eip191', 'eip712']

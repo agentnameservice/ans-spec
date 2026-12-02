@@ -79,7 +79,8 @@ checks, **in order** — every check clean before any seal:
      the resolved owner.
    - **Contract account**: **ERC-1271** `isValidSignature(hash, signature)` via `eth_call`
      against the owner contract — the path by which multisig and smart-account owners (e.g.
-     Safes) prove control.
+     Safes) prove control. The signature MAY be empty (`0x`; e.g. a Safe message pre-approved
+     on-chain); the RA still requires the ERC-1271 magic value for the digest.
    - The signer MUST be the owner itself. Holders of EAC roles on the name and ERC-1155-approved
      operators are **delegates**, not the owner, and are NOT acceptable signers — a
      records-management grant must never become an identity-grade credential. Failure →
