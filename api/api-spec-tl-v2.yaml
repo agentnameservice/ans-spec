@@ -331,7 +331,7 @@ paths:
         sealed proof event, with `keysLogId` pointing at that seal
         (omitted when REVOKED — the keys are no longer attested).
 
-        Third-party verification is byte-recompute, not
+        For JWS schemes, third-party verification is byte-recompute, not
         parse-and-inspect: verify the sealed `signedProof` JWS
         against the key inside the sealed `verificationMethod`; take
         the nonce from the decoded payload; reconstruct the
@@ -340,6 +340,10 @@ paths:
         those bytes verbatim. Verifiers MUST reject a JWS bearing
         unrecognized `crit` headers (RFC 7515 §4.1.11). All offline,
         without trusting the RA.
+
+        For `ens`, verify the sealed proof event per the ENS profile
+        (§4). If the latest event's `logId` differs from `keysLogId`,
+        retrieve that proof event from the identity audit.
       operationId: getIdentityBadge
       parameters:
         - $ref: '#/components/parameters/IdentityIdPath'

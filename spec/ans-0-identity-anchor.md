@@ -162,8 +162,9 @@ bound to **this object and operation** (anti-replay, anti-cross-use).
      the compact JWS's **payload segment MUST equal that string verbatim** (the RA checks
      payload-equality *before* verifying any signature); for non-JOSE schemes (lei CESR) the
      signed message is the decoded bytes; a profile whose signing codec takes a text message
-     (`ens`) instead signs the served `signingInput` string itself, as its profile states. Canonicalization-mismatch interop failures fail closed
-     at the payload-equality check, before any signature is verified.
+     (`ens`) instead signs the served `signingInput` string itself, as its profile states. For
+     JWS schemes, canonicalization-mismatch interop failures fail closed at the payload-equality
+     check, before any signature is verified.
 3. The RA verifies the proof(s) against the **authoritatively resolved** key(s), with `alg`
    pinned to the resolved key type (alg-confusion defense), confirms the `nonce` is unexpired and
    unconsumed, and consumes it **in the same transaction that flips the row state** — a
@@ -423,7 +424,7 @@ before signing, keyed by `identityId` — carries:
 | `kind` | enum `did:web` \| `did:key` \| `lei` \| `ens` | every event |
 | `value` | string (canonical identifier) | every event |
 | `timestamp` | string (RFC 3339) | every event |
-| `keys[]` | array of `ProvenKey` | `IDENTITY_VERIFIED`, `IDENTITY_UPDATED` (required, non-empty) |
+| `keys[]` | array of `ProvenKey` (`AccountProvenKey` for `ens`) | `IDENTITY_VERIFIED`, `IDENTITY_UPDATED` (required, non-empty) |
 | `verifiedAt` | string (RFC 3339) | `IDENTITY_VERIFIED`, `IDENTITY_UPDATED` (required) |
 | `providerId` | string (the who's owner) | `IDENTITY_VERIFIED`, `IDENTITY_UPDATED` (required) |
 | `proofMethod` | enum `did-web-sig` \| `did-key-sig` \| `lei-vlei-acdc` \| `ens-account-sig` | proof events |
@@ -436,14 +437,15 @@ before signing, keyed by `identityId` — carries:
 
 | Event type | Requires | Forbids |
 | --- | --- | --- |
-| `IDENTITY_VERIFIED` / `IDENTITY_UPDATED` | non-empty `keys[]` (each a verbatim verification method with an `id`, plus `signedProof`), `verifiedAt`, `providerId` | `ansIds[]` |
+| `IDENTITY_VERIFIED` / `IDENTITY_UPDATED` | non-empty `keys[]` (each a verbatim verification method with an `id`, plus `signedProof`; for `ens`, one `AccountProvenKey`), `verifiedAt`, `providerId` | `ansIds[]` |
 | `IDENTITY_REVOKED` | `revokedAt` | `ansIds[]` |
 | `IDENTITY_LINKED` / `IDENTITY_UNLINKED` | non-empty `ansIds[]` | — |
 
 A **`ProvenKey`** is `{verificationMethod, signedProof}`: the `verificationMethod` is the source's
 object quoted verbatim (§8.4), and `signedProof` is the registrant's compact JWS over the served
-`IdentityProofInput` (the `lei` thumbprint-only variant and the `ens` account-based variant are the
-documented exceptions — see those profiles). Worked `IDENTITY_VERIFIED` example (a `did:web` identity with one proven P-256 key):
+`IdentityProofInput` (see the [ENS profile](identity-profiles/ens.md) for `AccountProvenKey` and
+the [LEI profile](identity-profiles/lei.md) for its planned thumbprint-only variant).
+Worked `IDENTITY_VERIFIED` example (a `did:web` identity with one proven P-256 key):
 
 ```json
 {
@@ -502,7 +504,7 @@ status) and ANS SDKs honor it for validation — which is why it appears here bu
 registration-status link gate. Within a visible entry, the identity's own status is reported
 as-is:
 
-- A `VERIFIED` identity carries its current proven `keys[]` (verbatim verification methods, §8.4)
+- A `VERIFIED` identity carries its current proven `keys[]` (verification methods as sealed, §8.4)
   and `keysLogId` — the `logId` of the `IDENTITY_VERIFIED`/`IDENTITY_UPDATED` seal those keys are
   quoted from.
 - A `REVOKED` identity **stays listed** with `identityStatus: REVOKED` and `keys[]` omitted — a
@@ -538,17 +540,19 @@ legitimate flow appends to a revoked identity's stream (re-registration mints a 
 
 ### 8.4 Seal-verbatim rule
 
-Each proven key is sealed as the **verification method exactly as the identifier published it** —
-`id`, `type`, `controller`, and the key material in whichever representation the source used
-(`publicKeyJwk`, or `publicKeyMultibase` for Multikey documents) — copied member-for-member,
-values untouched, alongside the signed challenge. **No derived values are sealed**: no
+For JWS schemes, each proven key is sealed as the **verification method exactly as the identifier
+published it** — `id`, `type`, `controller`, and the key material in whichever representation the
+source used (`publicKeyJwk`, or `publicKeyMultibase` for Multikey documents) — copied
+member-for-member, values untouched, alongside the signed challenge. **No derived values are sealed**: no
 thumbprints, no re-encodings, no normalization. Derivations are computed at read time from the
 sealed source and can always be recomputed; a sealed derivation is just one more thing that can
 disagree with it. A third-party verifier checks operator signatures from the badge alone
 (byte-recompute the `IdentityProofInput`, verify the JWS against the sealed method, reject
 unrecognized `crit` headers per RFC 7515 §4.1.11) — no audit walk, no trust in the RA. The
 profile names which representation it seals; `lei` is the deliberate exception (subject AID + key
-thumbprint only — the ACDC is PII and KERI's KEL is the authoritative key history).
+thumbprint only — the ACDC is PII and KERI's KEL is the authoritative key history). `ens` seals
+an account method constructed from the resolved owner, with the signature, `proofEncoding`, and
+served `signingInput` ([ENS profile §4](identity-profiles/ens.md#4-seal-tier--resolved-account-method)).
 
 ## 9. The who, the what, and the FQDN primary anchor
 
@@ -594,7 +598,7 @@ enums it feeds (§10.3).
 | `did:plc` | [did-plc](identity-profiles/did-plc.md) | Optional | key only (multi-key) | verbatim verification method | Deferred (sketch) |
 | `did:ethr` / `did:pkh` | [did-ethr](identity-profiles/did-ethr.md) | Optional | key only (EIP-712 / ERC-1271) | verbatim verification method | Deferred (sketch) |
 | `did:ion` | [did-ion](identity-profiles/did-ion.md) | Optional | key only (multi-key) | verbatim verification method | Deferred (sketch) |
-| `ens` | [ens](identity-profiles/ens.md) | Optional | key only (EIP-712 / ERC-1271, name-owner signature) | verbatim verification method | Postponed |
+| `ens` | [ens](identity-profiles/ens.md) | Optional | key only (EIP-712 / EIP-191; ERC-1271 for contract accounts) | resolved account method (CAIP-10) | Postponed |
 
 > `fqdn` is the agent's primary anchor proven on the ANS-1 registration path — it is **not** a
 > `/v2/ans/identities` dispatch kind. It sits in this registry only as the archetype the
@@ -625,8 +629,8 @@ Every profile document MUST specify, in this order:
    ("passes" = every listed check clean; the seal happens only then).
 3. **Key source** — where the authoritative key(s) are resolved/decoded/presented from, and the
    `kid`/key-selection rules.
-4. **Seal tier** — verbatim verification method, or thumbprint-only, and exactly what is sealed
-   (§8.4).
+4. **Seal tier** — verbatim verification method, thumbprint-only, or account method, and
+   exactly what is sealed (§8.4).
 5. **Freshness and monitoring** — the ANS-5 re-check cadence and the integrity signal.
 6. **Lifecycle specifics** — rotation, revocation, re-proof, anything kind-specific.
 7. **Outbound-fetch safety** — for fetch-based kinds, the SSRF/egress controls.
@@ -695,7 +699,7 @@ An RA that implements only the mandatory core exposes no `/v2/ans/identities` ro
 An RA **MAY** implement the Verified Identity surface (the who). An RA that does **MUST**:
 
 1. Serve the `IdentityProofInput` signing input itself (§3.2); never require clients to
-   canonicalize; check payload-equality before verifying signatures.
+   canonicalize; for JWS schemes, check payload-equality before verifying signatures.
 2. Support at least one who-identity profile from the §10.1 registry, dispatch by the profile's
    selection rule, and return `IDENTIFIER_KIND_UNSUPPORTED` for kinds it has not enabled.
    *Which* who-profiles to support is the RA's choice; supporting any given kind is optional, but
@@ -709,8 +713,8 @@ An RA **MAY** implement the Verified Identity surface (the who). An RA that does
 
 ### 12.3 Verifier
 
-A conformant **verifier** reconstructs and checks proofs from sealed events alone (§8.4), and
-treats a `REVOKED` identity as revoked regardless of any later stream entry (§8.3).
+A conformant **verifier** reconstructs and checks proofs from sealed events per the profile
+(§8.4), and treats a `REVOKED` identity as revoked regardless of any later stream entry (§8.3).
 
 ## 13. Security considerations
 

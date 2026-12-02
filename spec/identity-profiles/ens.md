@@ -10,8 +10,9 @@ Audience: implementers building an ANS-conformant Registration Authority
 An `ens` identity binds an ENS name to the Ethereum account that currently owns it. The
 authoritative "key" is not published in a document; it is the **owner account** resolved from the
 ENS registry hierarchy on-chain, and control is proven by an Ethereum account signature from that
-owner (EIP-712 for EOAs, ERC-1271 for contract accounts such as Safes). Key-control axis only
-([ANS-0 §3.1](../ans-0-identity-anchor.md#31-the-two-axes)); no location challenge.
+owner (EIP-712 or EIP-191 framing, with ERC-1271 for contract accounts such as Safes).
+Key-control axis only ([ANS-0 §3.1](../ans-0-identity-anchor.md#31-the-two-axes)); no location
+challenge.
 
 Like `lei`, this kind is **not** JOSE/JWS: Ethereum signatures are secp256k1 over a Keccak-256
 digest with their own message-framing standards (the `did:ethr`/`did:pkh` sketch anticipates the
@@ -62,7 +63,7 @@ checks, **in order** — every check clean before any seal:
    top-down registry walk — from the configured ENS root registry, descend one label at a time
    via `IRegistry.getSubregistry(label)` to the name's parent registry, confirm it supports
    `IOwnedRegistry` (ERC-165), and read `findOwner(label)`. `UniversalHelper.findExactOwner(name)`
-   (DNS-encoded name), deployed against the configured root registry, implements exactly this
+   (DNS-encoded name), deployed against the configured root registry, performs this
    walk and is the RECOMMENDED entry point. The walk
    starts from the deployment-configured root, so no registrant-supplied registry or resolver
    address is ever consulted, and a registry mounted outside the canonical hierarchy can never
@@ -89,7 +90,7 @@ checks, **in order** — every check clean before any seal:
    discipline).
 
 **EIP-712 binding.** The typed-data encoding is a thin wrapper that carries the served signing
-input as its only field, so payload equality (check 2) stays a byte comparison:
+input as its only field:
 
 ```text
 EIP712Domain { name: "ans:identity-proof", version: "1", chainId: <configured chain> }
@@ -100,9 +101,10 @@ The wallet-visible `EIP712Domain` adds a second, human-inspectable domain separa
 the `purpose` field inside `signingInput`; `chainId` binds the proof to the deployment's
 configured network (one deployment = one chain, mirroring `raId`).
 
-**Sealed form.** An EOA signature is 65 bytes `[R || S || v]` with `v` ∈ {27, 28} and low `s`
-(EIP-2); any other form → `ENS_SIGNATURE_INVALID`. The RA seals `encoding` as `proofEncoding`,
-the signature as lowercase `0x`-hex, and the served `signingInput` verbatim.
+**Sealed form.** Signature recovery requires 65 bytes `[R || S || v]` with `v` ∈ {27, 28} and low
+`s` (EIP-2). ERC-1271 accepts the submitted bytes (check 4). The RA seals `encoding` as
+`proofEncoding`, the signature as `signedProof` in lowercase `0x`-hex, and the served
+`signingInput` verbatim, with `proofMethod` = `ens-account-sig`.
 
 ## 3. Key source and selection
 
@@ -113,7 +115,7 @@ identifier, as with `lei`). The challenge entry advisorily names the resolved ow
 account (`eip155:<chain>:<address>`, the address in EIP-55 checksummed form) so the client can
 confirm which account must sign.
 
-## 4. Seal tier — verbatim verification method
+## 4. Seal tier — resolved account method
 
 The sealed verification method is the resolved owner account as a CAIP-10 `blockchainAccountId`,
 sealed as resolved — the same account-based `blockchainAccountId` seal the
@@ -167,7 +169,9 @@ re-read state, never track token IDs. Signals, from one state re-read per cycle:
   event: surfaced as a finding, never an automatic revocation. Lifecycle handling follows §6 —
   same-provider re-proof, or revoke-and-re-register when the controlling party changes. Event
   hints for push-based detection: `LabelRegistered`, `LabelUnregistered`, ERC-1155
-  `TransferSingle`/`TransferBatch`.
+  `TransferSingle`/`TransferBatch`, and `SubregistryUpdated` on ancestors.
+- **ERC-1271 drift**: a monitor MAY re-run the §4 ERC-1271 check for a proof that requires
+  this path.
 - **Expiry**: read the name's `findExpiry(label)` on its parent registry (`ITemporalRegistry`). Approaching expiry is an advisory
   finding. After expiry the owner resolves to zero (ownership is time-bounded), and after the
   `.eth` registrar's grace period (28 days) the name is **re-registerable by anyone**. A name
