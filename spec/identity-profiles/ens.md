@@ -53,7 +53,8 @@ checks, **in order** — every check clean before any seal:
    `IDENTIFIER_PROOF_INVALID`.
 2. **Signing input construction**: the RA builds the message to verify **solely from the served
    `signingInput`** — for EIP-712, as the `signingInput` field of the typed struct below; for
-   EIP-191, as the signed message string. The client transmits only the signature (§10), so there
+   EIP-191, as the signed message string. In both, the signed message is the `signingInput` string
+   exactly as served (its ASCII bytes, not the base64url-decoded JCS bytes). The client transmits only the signature (§10), so there
    is no client-supplied payload to compare and no separate payload-mismatch failure; a signature
    over anything other than the served input simply fails signature verification (check 4).
    Clients never canonicalize.

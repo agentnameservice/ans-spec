@@ -161,7 +161,8 @@ bound to **this object and operation** (anti-replay, anti-cross-use).
      carries `challenges[].signingInput` = the base64url of the exact JCS bytes. For JWS schemes
      the compact JWS's **payload segment MUST equal that string verbatim** (the RA checks
      payload-equality *before* verifying any signature); for non-JOSE schemes (lei CESR) the
-     signed message is the decoded bytes. Canonicalization-mismatch interop failures fail closed
+     signed message is the decoded bytes; a profile whose signing codec takes a text message
+     (`ens`) instead signs the served `signingInput` string itself, as its profile states. Canonicalization-mismatch interop failures fail closed
      at the payload-equality check, before any signature is verified.
 3. The RA verifies the proof(s) against the **authoritatively resolved** key(s), with `alg`
    pinned to the resolved key type (alg-confusion defense), confirms the `nonce` is unexpired and

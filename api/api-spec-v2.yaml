@@ -2145,7 +2145,9 @@ components:
           description: |
             The `ens` proof: one Ethereum account signature over the
             served signingInput by the name's current owner (`ens`
-            identity profile §2).
+            identity profile §2). The signed message is the
+            signingInput string exactly as served (its ASCII bytes,
+            not the base64url-decoded JCS bytes).
           properties:
             encoding:
               type: string
