@@ -1085,6 +1085,9 @@ paths:
         rejected (RFC 7515 §4.1.11) — this verifier implements no
         critical extensions.
 
+        The `ens` kind instead submits one `ethSignature` (see the
+        `ens` identity profile §2).
+
         Seal-before-success: the RA seals `IDENTITY_VERIFIED` /
         `IDENTITY_UPDATED` on the identity's own Transparency Log
         stream — every proven key sealed self-verifyingly (public
@@ -1140,14 +1143,16 @@ paths:
           description: |
             Proof rejected — `PRICC_SIGNATURE_INVALID`,
             `DID_VERIFICATION_METHOD_INVALID`, `DID_RESOLUTION_FAILED`,
-            `DID_DOCUMENT_ID_MISMATCH`, `IDENTIFIER_PROOF_INVALID`.
+            `DID_DOCUMENT_ID_MISMATCH`, `IDENTIFIER_PROOF_INVALID`; for
+            `ens` — `ENS_NAME_UNOWNED`, `ENS_SIGNATURE_INVALID`,
+            `ENS_OFFCHAIN_LOOKUP_BLOCKED`.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
         '503':
-          description: Transparency Log unavailable (TL_UNAVAILABLE — retryable; the nonce is NOT consumed)
+          description: Upstream unavailable (TL_UNAVAILABLE, or ENS_CHAIN_UNAVAILABLE — retryable; the nonce is NOT consumed)
           content:
             application/json:
               schema:
@@ -2098,7 +2103,9 @@ components:
           type: string
           description: |
             Verification-method id eligible to sign this round
-            (omitted when the resolver could not enumerate keys)
+            (omitted when the resolver could not enumerate keys). For
+            `ens`, the name's current owner as a CAIP-10 account
+            (advisory).
           example: did:web:identity.acme-corp.com#key-1
         signingInput:
           type: string
@@ -2114,7 +2121,8 @@ components:
     VerifyControlRequest:
       type: object
       description: |
-        One compact JWS per proven key. Supported algorithms match
+        One compact JWS per proven key (`signedProofs`), or for
+        `ens` one `ethSignature`. Supported JWS algorithms match
         what the verifier implements: EdDSA (Ed25519), ES256
         (ECDSA P-256), and RS256 (RSA >= 2048). Key-agreement keys
         (X25519) and curves without a verifier (secp256k1,
@@ -2132,8 +2140,34 @@ components:
               and MAY carry `jwk` (the signer's public key — required
               by the quickstart noop resolver, ignored by the web
               resolver, which always uses the resolved document).
-      required:
-        - signedProofs
+        ethSignature:
+          type: object
+          description: |
+            The `ens` proof: one Ethereum account signature over the
+            served signingInput by the name's current owner (`ens`
+            identity profile §2). The signed message is the
+            signingInput string exactly as served (its ASCII bytes,
+            not the base64url-decoded JCS bytes).
+          properties:
+            encoding:
+              type: string
+              enum: ['eip191', 'eip712']
+              description: |
+                `eip191` (personal_sign) or `eip712` (the profile's
+                `IdentityProof` typed data).
+            signature:
+              type: string
+              pattern: '^0x([0-9a-fA-F]{2})*$'
+              description: |
+                0x-prefixed hex; 65 bytes for an EOA owner, otherwise
+                the owner contract's ERC-1271 signature, which MAY be
+                empty (`0x`).
+          required:
+            - encoding
+            - signature
+      oneOf:
+        - required: [signedProofs]
+        - required: [ethSignature]
 
     IdentityLifecycleStatus:
       type: string
