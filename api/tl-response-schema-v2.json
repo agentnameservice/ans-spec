@@ -114,7 +114,7 @@
           "type": "string"
         },
         "type": {
-          "description": "DNS record type",
+          "description": "DNS record type. TLSA is retained for reading historical events.",
           "enum": [
             "HTTPS",
             "TLSA",

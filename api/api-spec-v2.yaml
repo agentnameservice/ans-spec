@@ -1737,6 +1737,10 @@ components:
 
     DnsRecord:
       type: object
+      description: >
+        Older responses may include TLSA in DNS record lists or in the optional
+        `tlsaDnsRecord` renewal field. New RA responses omit TLSA records and
+        this field.
       properties:
         name:
           type: string
