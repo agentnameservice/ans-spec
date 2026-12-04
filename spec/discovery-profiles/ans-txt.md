@@ -9,11 +9,9 @@ Audience: implementers building an ANS-conformant Registration Authority
 
 `ANS_TXT` is the original `_ans` TXT family — **opt-in** on the V2 lane (the default is
 [ANS_DNSAID](ans-dnsaid.md)) and the profile the V1 lane is pinned to. It emits one `_ans` TXT
-record per protocol endpoint plus a single HTTPS RR at the agent's bare FQDN, alongside the
-ANS-family trust records
-([ANS-3 §6.3](../ans-3-dns-publication.md#63-family-trust-records)). Supported indefinitely for
-operators whose zone-edit tooling targets `_ans.{fqdn}` and whose DNS provider does not run SVCB in
-service mode.
+record per protocol endpoint plus a single HTTPS RR at the agent's bare FQDN. The profile remains
+supported indefinitely for operators whose tooling targets `_ans.{fqdn}` and whose DNS provider
+does not run SVCB in service mode.
 
 ## 1. Records, labels, and selection
 
@@ -21,13 +19,10 @@ service mode.
   V2 lane — an operator names it explicitly, alone or in the `["ANS_DNSAID", "ANS_TXT"]` transition
   union; the V1 lane is pinned to it regardless of request
   ([ANS-3 §6.4](../ans-3-dns-publication.md#64-composition-ordering-dedup-and-the-required-flag-transition)).
-- **Records** (emitted only when the registration has at least one endpoint):
-  - one `_ans.{fqdn}` **TXT** discovery record per endpoint, at the `_ans` child label;
+- **Records** (a registration with no endpoints emits none):
+  - one `_ans.{fqdn}` **TXT** discovery record per endpoint.
   - one **HTTPS** RR at the bare `{fqdn}` (apex), as the connection hint `_ans` TXT cannot carry.
-- Plus the family trust records — `_ans-badge` TXT and the server-cert TLSA (ANS-3 §6.3).
-- A registration with **zero endpoints** emits no `_ans` TXT and no HTTPS RR (it emits only the
-  TLSA when a server certificate is present). A bare HTTPS RR with no `_ans` companions — a service
-  binding for a non-existent agent — is never emitted.
+  - the shared `_ans-badge` TXT record ([ANS-3 §6.3](../ans-3-dns-publication.md#63-family-trust-records)).
 
 ## 2. Record assembly
 
@@ -73,7 +68,6 @@ One `_ans` TXT row is emitted per endpoint, in endpoint order; the HTTPS RR is e
 | `_ans.{fqdn}` TXT | **Yes** | The discovery record. verify-dns blocks activation until it resolves to the announced content |
 | `{fqdn}` HTTPS RR | No | A CNAME at the apex precludes publishing an HTTPS RR (RFC 1034 §3.6.2); its absence is non-fatal |
 | `_ans-badge` TXT (family) | Yes | ANS-3 §6.3 |
-| `_{port}._tcp.{fqdn}` TLSA (family) | No | ANS-3 §6.3; verify-side enforces a match only when the zone is DNSSEC-validated |
 
 Every emitted record carries TTL `3600`. The composed set is sealed verbatim into the
 `AGENT_REGISTERED` attestation's `dnsRecordsProvisioned[]`
@@ -94,7 +88,7 @@ The `_ans` records are per-registration: one row per endpoint for the registrati
 coexistence across registrations is an ANS-1/ANS-2 concern
 ([ANS-1 §7](../ans-1-registration.md#7-lifecycle-operations)); every `_ans` family row carries its
 registration's version. On revocation of the last
-ACTIVE version the AHP removes the `_ans`, HTTPS, and family records the RA's revocation response
+ACTIVE version the AHP removes the `_ans`, HTTPS, and `_ans-badge` records the RA's revocation response
 lists.
 
 ## 7. Coexistence and presentation safety
@@ -128,8 +122,7 @@ records.
 
 ## 10. Object schemas (worked example)
 
-A single A2A endpoint at `https://agent.example.com/a2a`, version `1.0.0`, with a server certificate
-on file:
+A single A2A endpoint at `https://agent.example.com/a2a`, version `1.0.0`:
 
 ```text
 ; discovery record — one per endpoint
@@ -138,11 +131,8 @@ _ans.agent.example.com.        3600 IN TXT   "v=ans1; version=v1.0.0; p=a2a; mod
 ; connection hint — one per registration, at the apex
 agent.example.com.             3600 IN HTTPS 1 . alpn=h2
 
-; family trust records (ANS-3 §6.3) — shared with any sibling profile, deduped once
+; shared badge record
 _ans-badge.agent.example.com.  3600 IN TXT   "v=ans-badge1; version=v1.0.0; url=https://transparency-log.example.com/v1/agents/{agentId}"
-_443._tcp.agent.example.com.   3600 IN TLSA  3 0 1 {server-cert-sha256}
 ```
 
-The sealed `dnsRecordsProvisioned[]` entries carry the same `{name, type, value, purpose, required,
-ttl}` shape the operator publishes; `purpose` is `DISCOVERY` for the `_ans` TXT and HTTPS RR, `BADGE`
-for `_ans-badge`, and `CERTIFICATE_BINDING` for the TLSA.
+The `purpose` is `DISCOVERY` for the `_ans` TXT and HTTPS RR and `BADGE` for `_ans-badge`.

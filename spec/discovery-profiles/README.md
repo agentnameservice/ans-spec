@@ -55,10 +55,8 @@ Every discovery-profile document specifies, in this order (ANS-3 §6.2):
 9. Status and requirement.
 10. Object schemas — worked record examples.
 
-All ANS-family profiles share the two **family trust records** — the `_ans-badge` TXT and the
-server-cert TLSA (ANS-3 §6.3) — emitted by every profile and deduped to a single instance at the
-composition walker. A profile only ever varies the **discovery records** layered on top of that
-shared base.
+Both profiles include the same `_ans-badge` TXT record. A registration that uses both publishes
+the badge once ([ANS-3 §6.3](../ans-3-dns-publication.md#63-family-trust-records)).
 
 ## Conformance artifacts
 

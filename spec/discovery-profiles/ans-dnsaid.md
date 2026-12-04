@@ -11,8 +11,7 @@ Audience: implementers building an ANS-conformant Registration Authority
 protocol endpoint at the agent's bare FQDN, carrying its connection hints and per-endpoint
 capability locators in DNS-AID draft-02 SvcParams. It is the **default** discovery profile — applied
 when a registration omits `discoveryProfiles` (or sends an empty array); an operator opts into
-[ANS_TXT](ans-txt.md) explicitly. It is self-contained: registering `ANS_DNSAID` alone also emits the
-ANS-family trust records ([ANS-3 §6.3](../ans-3-dns-publication.md#63-family-trust-records)).
+[ANS_TXT](ans-txt.md) explicitly.
 
 ## 1. Records, labels, and selection
 
@@ -22,8 +21,9 @@ ANS-family trust records ([ANS-3 §6.3](../ans-3-dns-publication.md#63-family-tr
   ([ANS-3 §6.4](../ans-3-dns-publication.md#64-composition-ordering-dedup-and-the-required-flag-transition)).
 - **Records** (one per endpoint, emitted only when the registration has at least one endpoint):
   one **SVCB** row at the bare `{fqdn}` (apex), in ServiceMode.
-- Plus the family trust records — `_ans-badge` TXT and the server-cert TLSA (ANS-3 §6.3). This
-  profile emits **no** HTTPS RR; the SVCB row is itself the service binding.
+- The profile also includes the shared `_ans-badge` TXT record
+  ([ANS-3 §6.3](../ans-3-dns-publication.md#63-family-trust-records)). The SVCB record provides
+  the service binding, so this profile emits no HTTPS record.
 
 ## 2. Record assembly
 
@@ -91,7 +91,6 @@ SVCB row.
 | --- | --- | --- |
 | `{fqdn}` SVCB | **Yes**, alone; **No** in the `ANS_TXT` union | The profile emits `Required=true`; the walker flips it to `false` when `ANS_TXT` is also resolved, so the `_ans` TXT carries the required signal in the transition union (ANS-3 §6.4) |
 | `_ans-badge` TXT (family) | Yes | ANS-3 §6.3 |
-| `_{port}._tcp.{fqdn}` TLSA (family) | No | ANS-3 §6.3; verify-side enforces a match only when the zone is DNSSEC-validated |
 
 Every emitted record carries TTL `3600`. The composed set is sealed verbatim into the
 `AGENT_REGISTERED` attestation's `dnsRecordsProvisioned[]`
@@ -110,7 +109,7 @@ fails), never a false accept.
 The SVCB rows are per-registration: one row per endpoint for the registration's version. Version
 coexistence across registrations and revocation cleanup are ANS-1/ANS-2 concerns
 ([ANS-1 §7](../ans-1-registration.md#7-lifecycle-operations)); on revocation of the last ACTIVE
-version the AHP removes the SVCB and family records the RA's revocation response lists.
+version the AHP removes the SVCB and `_ans-badge` records the RA's revocation response lists.
 
 ## 7. Coexistence and presentation safety
 
@@ -155,7 +154,7 @@ consults the default and stays pinned to `ANS_TXT`.
 ## 10. Object schemas (worked example)
 
 A multi-protocol agent — one A2A endpoint with a `/.well-known/` metadata document plus its hash,
-and one MCP endpoint with neither — at version `1.0.0`, with a server certificate on file. The
+and one MCP endpoint with neither — at version `1.0.0`. The
 sample hash `SHA256:098d650cc6d280dee4c0f47489a75cf17b9bfbbae53051806d4e084108b2ff27` renders as the
 base64url digest below:
 
@@ -164,9 +163,8 @@ base64url digest below:
 agent.example.com.            3600 IN SVCB  1 . alpn=a2a port=443 key65400=https://agent.example.com/.well-known/agent-card.json key65401=CY1lDMbSgN7kwPR0iadc8Xub-7rlMFGAbU4IQQiy_yc key65402=a2a key65409=agent-card.json
 agent.example.com.            3600 IN SVCB  1 . alpn=mcp port=443 key65402=mcp
 
-; family trust records (ANS-3 §6.3) — shared with any sibling profile, deduped once
+; shared badge record
 _ans-badge.agent.example.com. 3600 IN TXT   "v=ans-badge1; version=v1.0.0; url=https://transparency-log.example.com/v1/agents/{agentId}"
-_443._tcp.agent.example.com.  3600 IN TLSA  3 0 1 {server-cert-sha256}
 ```
 
 The MCP row carries `alpn` / `port` / `bap` only: no `metadataUrl` means no `key65400` (cap) and no
