@@ -47,7 +47,7 @@
           "type": "string"
         },
         "identityCerts": {
-          "description": "Valid identity certificates for this agent version at event time",
+          "description": "Identity certificate evidence at event time. A renewal includes all valid overlap, or the last-expiring certificate if the required group has lapsed.",
           "items": {
             "$ref": "#/definitions/CertificateExtended"
           },
@@ -62,7 +62,7 @@
           "type": "object"
         },
         "serverCerts": {
-          "description": "Valid server certificates for this agent version at event time",
+          "description": "Server certificate evidence at event time. A renewal includes all valid overlap, or the last-expiring certificate if the group has lapsed.",
           "items": {
             "$ref": "#/definitions/CertificateExtended"
           },
@@ -155,7 +155,7 @@
           "type": "string"
         },
         "expiresAt": {
-          "description": "Certificate expiration timestamp (ISO 8601)",
+          "description": "Registration expiry for this snapshot, the earliest of the latest certificate expirations in its required groups (RFC 3339).",
           "format": "date-time",
           "type": "string"
         },
@@ -169,7 +169,7 @@
           "type": "string"
         },
         "renewalStatus": {
-          "description": "Status of certificate renewal",
+          "description": "Status of certificate renewal. Completed server renewal and identity rotation events carry SUCCESS.",
           "enum": [
             "FAILED",
             "PENDING",

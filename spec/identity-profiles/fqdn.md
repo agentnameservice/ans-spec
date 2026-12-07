@@ -42,9 +42,9 @@ this profile only states how it maps onto the gate. Checks, in order:
    the CSR but is trusted only because step 1 proved the domain (ANS-0 §3.2, "the apparent
    exception that proves the rule").
 
-Both axes clean → the agent's primary anchor is proven; the registration may activate
-(seal-before-success, ANS-1 §4.2). No `IdentityProofInput`/JWS round-trip applies here — the
-cert binding *is* the proof. `fqdn` is therefore cert-bound, not challenge-signature-bound.
+Once both proofs pass, the registration proceeds to DNS verification. Activation queues the signed
+agent event for TL delivery ([ANS-1 §4.3](../ans-1-registration.md#43-step-3--verify-dns-activation)).
+The certificate binding supplies the proof for this profile.
 
 ## 3. Key source and selection
 
@@ -54,17 +54,19 @@ key per certificate.
 
 ## 4. Seal tier
 
-n/a as an identity seal — `fqdn` seals through the **agent** event family
-([ANS-1 §6](../ans-1-registration.md#6-event-set)): the issued identity/server certificates are
-carried in the `AGENT_REGISTERED`/`AGENT_RENEWED` attestations (`identityCerts[]`,
-`serverCerts[]`) and the provisioned records in `dnsRecordsProvisioned[]`. The FQDN is never
-sealed as an `IDENTITY_*` event and never appears on the identity read surface.
+The FQDN's certificate evidence is sealed on the agent stream at registration and after every
+Server Certificate renewal or Identity Certificate rotation. Each `AGENT_RENEWED` carries the
+resulting certificate groups in the applicable wire format
+([ANS-1 §6.3](../ans-1-registration.md#63-agent_renewed)). Verified Identities linked to the
+agent have their own event streams.
 
 ## 5. Freshness and monitoring
 
-Freshness is the certificate lifetime plus the renewal lifecycle (ANS-3). ANS-5 monitors the
-agent's served TLS material and DNS state against the sealed attestation; the FQDN's continuity
-is the certificate chain, not a re-proof cadence.
+Use the latest sealed certificate snapshot and its `expiresAt` for certificate freshness.
+For domain-control freshness, use evidence of the last domain validation. An Identity Certificate
+rotation requires no new domain proof, and a Server Certificate renewal can reuse a prior ACME
+authorization. The `AGENT_RENEWED` timestamp alone cannot date a fresh proof. ANS-5 monitors
+the served TLS material and DNS state against the sealed attestation.
 
 ## 6. Lifecycle specifics
 
@@ -98,9 +100,6 @@ generalizes it. It needs no promotion — the rest of the registry catches up to
 
 ## 10. Object schemas
 
-`fqdn` seals no `IDENTITY_*` event and has no Verified-Identity object (the *what*, not the *who*).
-Its sealed object is the agent's **`AGENT_REGISTERED` attestation** — `identityCerts[]`,
-`serverCerts[]`, `dnsRecordsProvisioned[]` — documented in
-[ANS-1 §6.1](../ans-1-registration.md#61-agent_registered). The identity-event conformance schema
-[`api/identity-event-schema-v2.json`](../../api/identity-event-schema-v2.json) does **not** apply
-to the primary anchor; the agent event schema governs it.
+The V2 `AGENT_REGISTERED` and `AGENT_RENEWED` attestations use the
+[agent event schema](../../api/tl-response-schema-v2.json). V1 retains the singleton and rotation
+fields defined in [ANS-1 §6.3](../ans-1-registration.md#63-agent_renewed).

@@ -146,6 +146,20 @@ assertion of the agent's computed status (`application/ans-status-token+cbor`; d
 hour), signed by the same TL key. Verifiers that need a fresh liveness signal without walking
 proofs consume this; verifiers MUST check the token's expiry themselves.
 
+**Renewal snapshots.** Once the TL seals an `AGENT_RENEWED`, the badge MUST serve the new
+signed snapshot. It replaces the preceding certificate evidence in full. The TL MUST NOT merge
+fingerprints from earlier events or rewrite their signed payloads. For that snapshot the TL
+derives status at read time from the sealed `expiresAt` under [ANS-1 §7.3](ans-1-registration.md#73-expiry).
+It reports `EXPIRED` after that instant. Until then it reports `WARNING` within the TL's warning
+window and `ACTIVE` outside that window. A lapsed required group still yields `EXPIRED`.
+
+When issuing a status token, the TL MUST take both certificate lists from the same snapshot as
+the badge. Use the V2 arrays or the V1 `valid*Certs` arrays (falling back to the corresponding
+singleton for a historical V1 event without that array). Include all still-valid overlap
+fingerprints and exclude expired entries using their attested `notAfter` where available.
+The badge retains those dates in its signed payload. For `EXPIRED` or `REVOKED`, the status-token
+endpoint returns HTTP 410.
+
 **Checkpoints and tiles.** The raw checkpoint at `GET /checkpoint` is a C2SP signed note. Its
 primary signature line carries `<4-byte keyhash> ‖ <ASN.1 DER ECDSA signature over SHA-256(note
 body)>`, base64-encoded per the note format; a standard-JWS additional-signer line is appended to
@@ -281,8 +295,8 @@ injected to the compromise window.
 
 ### 9.3 Sealed event types
 
-The TL records the agent event family — `AGENT_REGISTERED`, `AGENT_RENEWED`, `AGENT_DEPRECATED`,
-`AGENT_REVOKED` — and the
+The TL records the agent event family — `AGENT_REGISTERED`, `AGENT_RENEWED` (both Server Certificate
+renewal and Identity Certificate rotation), `AGENT_DEPRECATED`, `AGENT_REVOKED` — and the
 Verified-Identity event family — `IDENTITY_VERIFIED`, `IDENTITY_UPDATED`, `IDENTITY_REVOKED`,
 `IDENTITY_LINKED`, `IDENTITY_UNLINKED` (defined in
 [ANS-0 §8.1](ans-0-identity-anchor.md#81-the-identity-event-family-and-ingest)). ANS-4 specifies

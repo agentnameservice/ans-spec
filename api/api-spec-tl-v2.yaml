@@ -218,7 +218,9 @@ paths:
         asserting the agent's current lifecycle state plus enough
         identity data (cert fingerprints, metadata hashes) that
         verifiers can check a connection without hitting the badge
-        endpoint. AHPs fetch this every ~30 minutes and staple it
+        endpoint. After a renewal is sealed, newly issued tokens list the
+        still-valid server and identity fingerprints from that snapshot,
+        including overlap. AHPs fetch this every ~30 minutes and staple it
         alongside the receipt in the Agent Card — analogous to OCSP
         stapling in TLS.
 

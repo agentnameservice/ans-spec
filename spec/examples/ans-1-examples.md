@@ -114,8 +114,9 @@ Submitted to `POST /v1/agents/{agentId}/revoke` (V2: `POST /v2/ans/agents/{agent
 
 ## A.4 Certificate expiry during overlap
 
-At `2026-11-01T00:00:00Z`, assume a sealed `AGENT_REGISTERED` attestation whose certificate evidence
-lists these four currently valid certificates. All expiry dates below mean `00:00:00Z` on that date.
+At `2026-11-01T00:00:00Z`, an Identity Certificate rotation adds a second Identity Certificate
+while two Server Certificates are still valid. The sealed `AGENT_RENEWED` snapshot includes all
+four. All expiry dates below mean `00:00:00Z` on that date.
 
 | Certificate group | First certificate expires | Second certificate expires | Latest group expiry |
 | --- | --- | --- | --- |
@@ -130,13 +131,17 @@ identityExpiry = max(2027-10-01, 2027-12-01) = 2027-12-01
 expiresAt      = min(2027-01-01, 2027-12-01) = 2027-01-01
 ```
 
-The attested `expiresAt` is therefore `2027-01-01T00:00:00Z`. After `2026-12-01T00:00:00Z`, the first
+The badge now carries all four fingerprints. A status token issued on November 1 lists both
+Identity Certificates and both Server Certificates. A token issued before the rotation cannot
+authorize the new Identity Certificate.
+
+The attested `expiresAt` is `2027-01-01T00:00:00Z`. After `2026-12-01T00:00:00Z`, the first
 Server Certificate has expired, but the second Server Certificate remains valid and the Identity
 Certificate group remains valid beyond it. The Server Certificate group's validity includes
 `2027-01-01T00:00:00Z`; it lapses only when the current instant is later than that boundary.
 
-For a registration created without Identity Certificates, only the Server Certificate group participates,
-giving the same `2027-01-01T00:00:00Z` in this example. This omission applies only to registrations that
+For a server renewal on a registration created without Identity Certificates, the same two server
+expirations yield `2027-01-01T00:00:00Z` on their own. This omission applies only to registrations that
 never opted into Identity Certificates; an expired or otherwise unusable required identity group cannot
 be dropped to extend a registration's validity.
 
@@ -154,9 +159,39 @@ expiresAt      = 2026-09-01T00:00:00Z
 On `2026-09-13`, its stored RA status remains `ACTIVE`, but the Identity Certificate has expired.
 The AHP completes Server Certificate renewal with a replacement expiring on `2026-12-12T00:00:00Z`.
 
-The renewal succeeds: the RA issues the certificate and the stored registration status stays `ACTIVE`.
-Renewal seals no TL event under [ANS-1 §6.3](../ans-1-registration.md#63-reserved-event-types), so the
-sealed `AGENT_REGISTERED` attestation is unchanged. The TL still reads
-`expiresAt = 2026-09-01T00:00:00Z` and reports `EXPIRED`. The replacement Server Certificate's later
-expiry does not change that sealed value. The expired Identity Certificate remains unusable;
-Server Certificate issuance alone does not restore validity to every required group.
+For either CSR or BYOC, completion commits the replacement and the signed event together.
+Until the TL seals it, the badge still serves the activation snapshot. The new V2 event contains
+the following fields (the fingerprints identify three distinct certificates).
+
+```json
+{
+  "eventType": "AGENT_RENEWED",
+  "renewalStatus": "SUCCESS",
+  "attestations": {
+    "serverCerts": [
+      {
+        "fingerprint": "SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "X509-DV-SERVER",
+        "notAfter": "2026-10-01T00:00:00Z"
+      },
+      {
+        "fingerprint": "SHA256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "type": "X509-DV-SERVER",
+        "notAfter": "2026-12-12T00:00:00Z"
+      }
+    ],
+    "identityCerts": [
+      {
+        "fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "type": "X509-OV-CLIENT",
+        "notAfter": "2026-09-01T00:00:00Z"
+      }
+    ]
+  },
+  "expiresAt": "2026-09-01T00:00:00Z"
+}
+```
+
+After sealing, the badge includes both server fingerprints and the original expired identity
+fingerprint. The stored RA status is still `ACTIVE`, but the badge reports `EXPIRED` and the
+status-token endpoint returns HTTP 410. The original activation event remains in the audit history.

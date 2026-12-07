@@ -129,13 +129,14 @@ fingerprint arrays (§7.5), and its whole point is a request path free of per-re
 
 `GET /v1/agents/{agentId}` on the TL returns the badge: the agent's most recent sealed event
 wrapped in the TL envelope, with a Merkle inclusion proof (`merkleProof`), a `status` computed at
-query time, and the TL's signature over the payload. The envelope is `schemaVersion: "V2"`; the
+query time, and the TL's signature over the payload. In a `schemaVersion: "V2"` envelope, the
 inner event carries `ansId`, `ansName`, `agent {host, name, version, providerId}`, and
 `attestations` with certificate **arrays**. A worked response lives at [ANS-4 example
 A.2](examples/ans-4-examples.md#a2-tl-badge-response); the machine-readable schema is
 [`api/tl-response-schema-v2.json`](../api/tl-response-schema-v2.json).
 
-Key paths a verifier reads:
+The paths below use V2. For a V1 badge, read the corresponding `validServerCerts[]` and
+`validIdentityCerts[]` arrays, using the singleton for a group if its array is absent.
 
 | Value | Path |
 | --- | --- |
@@ -158,9 +159,9 @@ Status values and their connection semantics:
 | Status | Meaning | Valid for connections? |
 | --- | --- | --- |
 | `ACTIVE` | Registered and in good standing | Yes |
-| `WARNING` | Certificate expires soon (RA-configured window) | Yes |
+| `WARNING` | A required certificate group approaches its latest expiry (TL warning window) | Yes |
 | `DEPRECATED` | The AHP has marked this version for retirement | Yes, with a migration signal |
-| `EXPIRED` | Certificate has expired (terminal) | No |
+| `EXPIRED` | A required certificate group has lapsed | No |
 | `REVOKED` | Registration explicitly revoked (terminal) | No |
 
 The badge's computed `status` MAY additionally report `UNKNOWN` when the TL cannot compute a
@@ -299,9 +300,10 @@ CBOR byte string (decoders SHOULD also accept the `SHA256:<hex>` text form) — 
 certificate type, drawn from the `CertificateExtended.type` enum of the V2 schema (e.g.
 `X509-OV-CLIENT`, `X509-DV-SERVER`). The type is informational: verification decisions compare
 fingerprints, never types, and consumers SHOULD compare the type case-insensitively (the badge
-JSON enum is uppercase; implementations have emitted lowercase in the CBOR form). The arrays list **every currently-valid certificate**, so both old and new
-fingerprints appear during a rotation overlap — a verifier matches against any entry and never
-needs the refresh-on-mismatch pattern the badge tier uses (§8.2). `metadataHashes` lets a
+JSON enum is uppercase; implementations have emitted lowercase in the CBOR form). A token issued
+after sealing lists the still-valid fingerprints in the new snapshot, including both certificates
+during overlap. A token issued earlier can lack the replacement fingerprint even while the token
+is valid ([§8.2](#82-certificate-rotation)). `metadataHashes` lets a
 verifier hash a fetched Agent Card and detect post-registration tampering
 ([ANS-5 §4](ans-5-integrity-monitoring.md#4-verification-checks), schema-integrity row).
 
@@ -757,12 +759,8 @@ The certificate that signed the proof must be the certificate the TL vouches for
 
 **Certificate validity is checked.** Verifiers MUST reject a proof whose `x5c[0]` validity period
 does not contain the current time (`notBefore ≤ now ≤ notAfter`, allowing the §7.4 step 9 skew
-tolerance). The status token cannot provide this bound: identity-certificate rotation is additive
-([ANS-1 §7](ans-1-registration.md#7-lifecycle-operations)) and a sealed event's fingerprint
-arrays are immutable once the event lands, so nothing ever prunes a rotated-away or expired
-certificate from `validIdentityCerts`. Without this check, a certificate the operator rotated
-away from would stay acceptable past its own `notAfter` — the certificate's dates are the only
-expiry the system carries for it.
+tolerance). A fingerprint in a signed token identifies a certificate covered at token issuance.
+The verifier checks the presented certificate's own dates at the time of use.
 
 **Deliberately absent:** CA-chain validation, key usage, and certificate-type checks. The status
 token — signed by the TL, bounded by `exp` — is the trust statement about the certificate's
@@ -1018,21 +1016,21 @@ migration.
 
 ### 8.2 Certificate rotation
 
-Rotation ([ANS-1 §7](ans-1-registration.md#7-lifecycle-operations)) changes fingerprints without
-changing `agentId`, ANSName, or DNS structure, so a verifier's cached view can go stale the
-moment new certificates deploy:
+After Server Certificate renewal or Identity Certificate rotation, the RA can report success
+while delivery of `AGENT_RENEWED` is pending ([ANS-1 §6.3](ans-1-registration.md#63-agent_renewed)).
+Before switching certificates, the operator SHOULD obtain an authenticated badge or status token
+that covers the replacement. During overlap the operator can continue using a still-valid
+certificate already covered by current evidence.
 
-- **SCITT tier**: no gap. The status token's `validIdentityCerts` / `validServerCerts` arrays
-  carry old and new fingerprints through the overlap window; matching any entry suffices.
-- **Badge tier**: on a fingerprint mismatch against a cached badge, force one refresh and
-  re-compare before rejecting — the sealed event after rotation carries the updated arrays. One
-  extra round trip on the first post-rotation connection, no false rejections. Proactive cache
-  refresh shrinks the window further.
-- **DANE**: during Server Certificate rotation both old and new TLSA records exist; §5.3's
-  check-all-records rule covers it.
+- **Badge tier.** On a fingerprint mismatch against a cached badge, refresh once and authenticate
+  the response. If the appropriate group still lacks the presented fingerprint, reject it.
+- **SCITT tier.** The agent presenting the replacement MUST supply a valid status token whose
+  corresponding certificate list contains its fingerprint. A verifier MUST reject a mismatch
+  even if the token is unexpired and its status is `ACTIVE`.
+- **DANE.** When the operator publishes overlapping TLSA records, apply §5.3 to the full record set.
 
-The audit endpoint (`GET /v1/agents/{agentId}/audit`) provides the full lifecycle history when
-forensics are needed.
+Both tiers still check the presented certificate's own validity and the registration's current
+status. Earlier snapshots remain available at `GET /v1/agents/{agentId}/audit`.
 
 ## 9. Failure handling
 

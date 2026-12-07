@@ -552,7 +552,9 @@ paths:
       description: |
         Initiates server certificate renewal. Supports CSR path (RA issues)
         or BYOC path (client provides certificate). Only one pending renewal
-        allowed per agent.
+        allowed per agent. On completion the RA commits the certificate and
+        queues its signed AGENT_RENEWED event together. The TL can seal it
+        after the API reports completion.
       operationId: submitServerCertRenewal
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
@@ -701,7 +703,7 @@ paths:
         - $ref: '#/components/parameters/AgentIdPath'
       responses:
         '200':
-          description: BYOC renewal completed synchronously
+          description: BYOC renewal completed locally with its signed TL event queued for delivery
           content:
             application/json:
               schema:
@@ -792,7 +794,10 @@ paths:
       tags:
         - Certificate Management
       summary: Submit identity certificate CSR
-      description: Submits a CSR for the agent's identity certificate.
+      description: |
+        Submits a CSR for the agent's identity certificate. On completed
+        rotation the RA commits the certificate and queues its signed
+        AGENT_RENEWED event together. The TL can seal it after API success.
       operationId: submitIdentityCsr
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
