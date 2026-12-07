@@ -158,8 +158,9 @@ The TL wire envelopes carry an optional `providerId` field on agent events, but 
 
 The RA emits the following events to the ANS-4 Transparency Log. Each event carries the RA instance ID (`raId`) and the RA's producer signature, and is sealed by the TL before becoming visible to consumers.
 
-During migration, update readers that expect TLSA before the RA starts omitting it from new
-agent events. Existing registrations need no replacement event solely to remove TLSA.
+TL readers MUST NOT require a TLSA entry in `dnsRecordsProvisioned[]`. Deployments upgrade
+readers that require TLSA before the RA starts omitting it from new agent events. Existing
+registrations need no replacement event solely to remove TLSA.
 
 ### 6.1 `AGENT_REGISTERED`
 

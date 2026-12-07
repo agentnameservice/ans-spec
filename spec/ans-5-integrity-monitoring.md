@@ -77,8 +77,8 @@ The AIM verifies each ACTIVE registration independently. A third party must dete
 (`_ans`, `_ans-badge`, or `_ra-badge`, as applicable).
 It SHOULD verify HTTPS and SVCB records when the registration's attestation includes them.
 
-Verify older events as signed, including any TLSA records. The AIM MUST exclude those records
-when checking current DNS, even if the latest event contains them.
+The AIM verifies older events as signed, including any TLSA records. It MUST exclude those
+records when checking current DNS, even if the latest event contains them.
 
 **DNS pointer content matching.** "Records exist and validate" means: (1) the record exists at the authoritative nameserver, (2) its content matches the TL-sealed expected value, and (3) the record's DNSSEC validation state is secure when the zone is signed. A record that exists but whose content does not match the sealed value is a `Mismatch` finding.
 

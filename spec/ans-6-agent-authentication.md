@@ -521,16 +521,18 @@ Look up `_{port}._tcp.{agentHost}` using the port of the connection. Only live,
 DNSSEC-authenticated TLSA records count toward a match, even if an older badge contains a
 different value.
 
-Compare each usable record with the presented Server Certificate. For `3 1 1`, hash the
-DER-encoded SubjectPublicKeyInfo with SHA-256. For `3 0 1`, hash the full DER certificate
-with SHA-256. A match on any one record suffices, including during rollover.
+A caller using DANE MUST support `3 1 1` (SHA-256 of the DER-encoded SubjectPublicKeyInfo)
+and `3 0 1` (SHA-256 of the full DER certificate). A record is usable if its association data
+is well-formed and the caller supports its certificate usage, selector, and matching type
+under its policy.
 
-A caller using DANE MUST reject the connection if DNSSEC validation returns `bogus`, or if an
-authenticated set contains usable records and none matches. If DNSSEC proves that TLSA records
-are absent, or if the zone is unsigned, the caller may proceed under its usual TLS and ANS
-checks when policy permits.
-A caller that requires DANE MUST reject any connection without an authenticated match.
-See [RFC 6698 §4](https://www.rfc-editor.org/rfc/rfc6698#section-4).
+The caller MUST reject the connection if DNSSEC validation is `bogus` or if a nonempty,
+authenticated TLSA set has no usable match for the presented Server Certificate.
+One usable match suffices during rollover. If DNSSEC proves the records are
+absent or the zone is unsigned, the caller MAY proceed under its usual TLS and ANS checks
+when policy permits. A caller that requires DANE MUST reject any connection without an
+authenticated match. See [RFC 6698 §4.1](https://www.rfc-editor.org/rfc/rfc6698#section-4.1)
+and [RFC 7671 §10.3](https://www.rfc-editor.org/rfc/rfc7671#section-10.3).
 
 ## 6. Authenticating a caller — Method A: mTLS
 

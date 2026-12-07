@@ -1737,15 +1737,12 @@ components:
 
     DnsRecord:
       type: object
-      description: >
-        Older responses may include TLSA in DNS record lists or in the optional
-        `tlsaDnsRecord` renewal field. New RA responses omit TLSA records and
-        this field.
       properties:
         name:
           type: string
         type:
           type: string
+          description: TLSA is retained for older responses. New RAs omit TLSA records.
           enum: [HTTPS, TLSA, TXT]
         value:
           type: string
@@ -1971,8 +1968,10 @@ components:
             http01:
               $ref: '#/components/schemas/ChallengeInfo'
         tlsaDnsRecord:
-          $ref: '#/components/schemas/DnsRecord'
-          nullable: true
+          deprecated: true
+          description: Retained for older renewal responses. New RAs omit this field.
+          allOf:
+            - $ref: '#/components/schemas/DnsRecord'
         failureReason:
           type: string
           nullable: true
@@ -1998,8 +1997,10 @@ components:
           format: uuid
           nullable: true
         tlsaDnsRecord:
-          $ref: '#/components/schemas/DnsRecord'
-          nullable: true
+          deprecated: true
+          description: Retained for older renewal responses. New RAs omit this field.
+          allOf:
+            - $ref: '#/components/schemas/DnsRecord'
         nextStep:
           $ref: '#/components/schemas/NextStep'
       required:

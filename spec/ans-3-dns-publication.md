@@ -84,14 +84,16 @@ continue to follow the A, AAAA, or CNAME.
 | Badge | `_ans-badge.{agentHost}` | TXT | family (every profile) | TL badge URL for verification (§6.3) | Yes |
 
 **Optional DANE.** Operators with DNSSEC-signed zones are encouraged to publish TLSA records
-so clients can independently verify the Server Certificate at connection time. The operator
-manages rollover. A public-key binding survives renewal with the same key. A full-certificate
-binding changes with each new certificate.
-See [ANS-6 §5.3](ans-6-agent-authentication.md#53-danetlsa-optional-both-tiers).
+so clients can verify the Server Certificate at connection time
+([ANS-6 §5.3](ans-6-agent-authentication.md#53-danetlsa-optional-both-tiers)).
+The RA does not calculate or suggest TLSA values. It MUST NOT check TLSA records during
+registration, activation, or renewal, or include them in new attestations.
 
-The RA MUST NOT calculate, suggest, or attest to TLSA records. It does not check them during
-registration, activation, or renewal. Operators can change their TLSA records without updating
-their ANS registration.
+An RA-supplied `3 0 1` record pins the whole certificate. Operators who published one need
+a replacement even on same-key renewal. Publish the replacement alongside the old record and
+let cached answers containing only the old record expire before serving the new certificate.
+A `3 1 1` record pins the public key and survives same-key renewal.
+Operators retiring DANE can remove their records once callers no longer require them.
 
 When the last ACTIVE version for an `agentHost` is revoked, the AHP removes the ANS records
 listed in the RA's revocation response. The RA MUST omit TLSA from this list. If an older RA
@@ -213,9 +215,9 @@ The RA composes `dnsRecordsProvisioned[]` by walking the registry:
 2. **Walk in wiring order.** Iterate the registry's `IDs()` (the bundled wiring is
    `[ANS_TXT, ANS_DNSAID]`, so emission proceeds TXT-first, then SVCB) and collect each resolved
    profile's full record list. Request order on `discoveryProfiles` has no effect.
-3. For duplicate records with the same name, type, and value, keep the first. Profiles that share
-   a record MUST agree on its `Required` flag.
-4. Put discovery records first and the badge last. When both profiles are selected, the order
+3. **Remove duplicates.** Keep the first record for each `(name, type, value)` tuple. Profiles
+   that share a record MUST agree on its `Required` flag.
+4. **Place discovery records before the badge.** When both profiles are selected, the order
    in `dnsRecordsProvisioned[]` is `[_ans TXT×N, HTTPS, SVCB×N, badge]`.
 5. **Required-flag transition.** SVCB rows arrive from the `ANS_DNSAID` adapter with
    `Required=true`. When `ANS_TXT` is also in the resolved set, every SVCB row is flipped to
