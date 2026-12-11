@@ -20,7 +20,9 @@ registries/
 ├── known-registries.schema.json  JSON Schema 2020-12 for the data file
 ├── known-registries.json         the data
 ├── validate.py                   structural checks run by CI
-└── test_validate.py              tests for validate.py
+├── test_validate.py              tests for validate.py
+├── scan.py                       live scan of the listed Transparency Logs
+└── test_scan.py                  tests for scan.py
 ```
 
 ## Entry fields
@@ -90,3 +92,34 @@ python3 -I registries/validate.py
 Neither check touches the network. Bundles published elsewhere are
 checked for shape only, and liveness of the listed endpoints is an
 operational concern for monitors, not a gate on this repository.
+
+## Live scan
+
+`scan.py` fetches the public surface of each listed Transparency Log
+and reports where it departs from
+[ANS-4 §5](../spec/ans-4-transparency.md#5-public-verification-api).
+It is run by hand, by an operator before opening a pull request or by
+a maintainer reviewing one, and is not a CI gate:
+
+```bash
+python3 -I registries/scan.py            # every listed registry
+python3 -I registries/scan.py godaddy    # the named registries only
+```
+
+For each environment it checks that:
+
+- `{tl}/root-keys` is one or more verifier lines, each a P-256 key
+  whose declared key hash matches the key, with no key published
+  under two names.
+- `{tl}/checkpoint` is a signed note with an origin, a decimal tree
+  size, and a 32-byte root hash, carrying a signature line by a
+  `/root-keys` key published under the origin's name.
+- `{tl}/v1/log/checkpoint` is JSON carrying `logSize`, `rootHash`,
+  `originName`, `checkpointFormat`, `checkpointText`, and `signatures`,
+  with the same origin. `createdAt` is not checked.
+- `identityCa.url`, when listed, serves bytes whose SHA-256 equals
+  `identityCa.sha256`.
+
+It checks reachability and shape. It does not verify signatures, walk
+tiles, or read any agent, so a clean scan is not evidence that a log
+is honest.
