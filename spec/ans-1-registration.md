@@ -1,9 +1,6 @@
 # ANS-1: Registration & Lifecycle
 
-Status: Active
 Spec: ANS-1 (Registration & Lifecycle)
-Document version: 0.2.0
-Date: 2026-07-02
 Audience: implementers building an ANS-conformant Registration Authority (RA)
 
 ## 1. Scope

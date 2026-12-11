@@ -1,10 +1,7 @@
 # Discovery profile: `ANS_TXT`
 
-Status: Active
 Profile: ANS_TXT (the original `_ans` TXT family)
 Core: [ANS-3: DNS Publication](../ans-3-dns-publication.md)
-Document version: 0.1.0
-Date: 2026-06-29
 Audience: implementers building an ANS-conformant Registration Authority
 
 `ANS_TXT` is the original `_ans` TXT family — **opt-in** on the V2 lane (the default is

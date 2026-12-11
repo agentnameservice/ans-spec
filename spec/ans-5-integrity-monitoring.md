@@ -1,9 +1,6 @@
 # ANS-5: Integrity Monitoring (AIM)
 
-Status: Active
 Spec: ANS-5 (Integrity Monitoring)
-Document version: 0.1.0
-Date: 2026-05-17
 Audience: implementers building or operating the Agent Integrity Monitor (AIM) and verifiers consuming its records
 
 ## 1. Scope

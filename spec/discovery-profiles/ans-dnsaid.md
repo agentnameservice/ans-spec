@@ -1,10 +1,7 @@
 # Discovery profile: `ANS_DNSAID`
 
-Status: Active
 Profile: ANS_DNSAID (the DNS-AID-aligned SVCB family)
 Core: [ANS-3: DNS Publication](../ans-3-dns-publication.md)
-Document version: 0.1.0
-Date: 2026-06-29
 Audience: implementers building an ANS-conformant Registration Authority
 
 `ANS_DNSAID` emits one SVCB record ([RFC 9460](https://www.rfc-editor.org/rfc/rfc9460.html)) per
