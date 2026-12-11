@@ -3,8 +3,8 @@
 Status: DRAFT v1.0
 Profile: ANS_TXT (the original `_ans` TXT family)
 Core: [ANS-3: DNS Publication](../ans-3-dns-publication.md)
-Version: 0.1.0
-Date: 2026-06-29
+Version: 0.2.0
+Date: 2026-12-10
 Audience: implementers building an ANS-conformant Registration Authority
 
 `ANS_TXT` is the original `_ans` TXT family — **opt-in** on the V2 lane (the default is
@@ -31,15 +31,18 @@ service mode.
 
 ## 2. Record assembly
 
-**`_ans` TXT discovery record**, one per endpoint, value built in this fixed field order:
+Each endpoint publishes one `_ans` TXT record. The first example identifies a versionless
+registration. The second identifies a separate registration whose assigned name includes `v1.0.0`.
+Publish the fields in the order shown. Readers identify fields by their keys.
 
 ```text
-v=ans1; version=v{version}; p={protocol-token}; mode=direct; url={agentUrl}
+v=ans1; p=a2a; mode=direct; url=https://agent.example.com/a2a
+v=ans1; version=v1.0.0; p=a2a; mode=direct; url=https://agent.example.com/v1/a2a
 ```
 
-- `v` — always `ans1`.
-- `version` — the registration's semantic version, **prefixed with `v`** (e.g. `v1.0.0`), matching
-  the ANSName's version segment (ANS-2).
+- `v` is the record-format identifier and MUST be `ans1` for either form.
+- `version` MUST be present exactly when the ANSName has a version prefix and MUST equal that
+  prefix, including the leading `v`. An absent field selects the versionless registration.
 - `p` — the protocol token (§3): `a2a`, `mcp`, or `http-api`.
 - `mode` — always `direct` on every emitted row.
 - `url` — the endpoint's `agentUrl`, verbatim.
@@ -55,7 +58,6 @@ SvcPriority `1` (ServiceMode), TargetName `.` (the origin — the owner name its
 
 ## 3. Parameter sources and selection
 
-- `version` ← the registration's version (ANS-2), rendered without a `v` prefix.
 - `p` ← the endpoint's protocol, mapped to the `_ans` token: `A2A`→`a2a`, `MCP`→`mcp`,
   `HTTP-API`→`http-api`. (A future protocol added to the domain layer passes through unchanged.)
   The `ANS_DNSAID` profile maps `HTTP-API` to `x-http` instead; the two families share `a2a`/`mcp`
@@ -90,12 +92,10 @@ expected records through the ANS-3 composition contract ([ANS-5 §4](../ans-5-in
 
 ## 6. Lifecycle specifics
 
-The `_ans` records are per-registration: one row per endpoint for the registration's version. Version
-coexistence across registrations is an ANS-1/ANS-2 concern
-([ANS-1 §7](../ans-1-registration.md#7-lifecycle-operations)); every `_ans` family row carries its
-registration's version. On revocation of the last
-ACTIVE version the AHP removes the `_ans`, HTTPS, and family records the RA's revocation response
-lists.
+One host may publish records for several registrations. A versionless registration omits
+`version` from both `_ans` and `_ans-badge`. Selections and removals apply to individual
+record values under [ANS-3 §3](../ans-3-dns-publication.md#3-record-set-and-child-label-structure).
+A change to the service's release label alone leaves the DNS values unchanged.
 
 ## 7. Coexistence and presentation safety
 

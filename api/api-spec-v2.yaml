@@ -211,7 +211,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
-          description: Agent ID or ANSName already exists
+          description: The requested registration conflicts with an existing identifier or an owner-scoped claim.
           content:
             application/json:
               schema:
@@ -314,6 +314,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: |
+            Another account activated a registration on this host first
+            (AGENT_HOST_TAKEN). This request was cancelled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '422':
           description: Validation failed
           content:
@@ -359,6 +367,14 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: Agent not found or not owned by caller
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: |
+            Another account activated a registration on this host first
+            (AGENT_HOST_TAKEN). This request was cancelled.
           content:
             application/json:
               schema:
@@ -1399,6 +1415,8 @@ components:
                 type: string
               version:
                 type: string
+                pattern: '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+                description: The bare version in the assigned name. Omitted for a versionless registration.
               agentHost:
                 type: string
                 maxLength: 253
@@ -1423,7 +1441,6 @@ components:
               - ansName
               - agentId
               - agentDisplayName
-              - version
               - agentHost
               - status
               - endpoints
@@ -1481,6 +1498,13 @@ components:
 
     AgentRegistrationRequest:
       type: object
+      description: An omitted version selects the versionless ANSName under ANS-2.
+      anyOf:
+        - required: [version]
+        - properties:
+            agentHost:
+              not:
+                pattern: '^[vV][0-9]+\.[0-9]+\.[0-9]+\.'
       properties:
         agentDisplayName:
           type: string
@@ -1491,7 +1515,7 @@ components:
           maxLength: 150
         version:
           type: string
-          pattern: '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$'
+          pattern: '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
           example: 1.2.0
         agentHost:
           type: string
@@ -1510,14 +1534,9 @@ components:
           type: string
         identityCsrPEM:
           type: string
-          description: >-
-            Optional. When supplied, the RA issues an identity certificate
-            from this CSR at verify-acme. When omitted, the agent registers
-            without an identity certificate and cannot add one later — it
-            must register a new version instead.
+          description: Optional. Requests an Identity Certificate from a private CA.
       required:
         - agentDisplayName
-        - version
         - agentHost
         - endpoints
 
@@ -1549,6 +1568,10 @@ components:
           $ref: '#/components/schemas/RevocationReason'
         dnsRecordsToRemove:
           type: array
+          description: |
+            Record values the owner can remove. Omits values that another
+            ACTIVE or DEPRECATED registration on the same host still
+            announces (ANS-3 section 3).
           items:
             $ref: '#/components/schemas/DnsRecord'
         links:
@@ -1576,6 +1599,8 @@ components:
           type: string
         version:
           type: string
+          pattern: '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          description: The bare version in the assigned name. Omitted for a versionless registration.
         agentHost:
           type: string
           maxLength: 253
@@ -1614,7 +1639,6 @@ components:
         - agentId
         - ansName
         - agentDisplayName
-        - version
         - endpoints
         - agentHost
         - agentStatus
