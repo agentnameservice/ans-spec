@@ -185,6 +185,23 @@ assertion of the agent's computed status (`application/ans-status-token+cbor`; d
 hour), signed by the same TL key. Verifiers that need a fresh liveness signal without walking
 proofs consume this; verifiers MUST check the token's expiry themselves.
 
+In a V3 snapshot, an imported Identity Certificate has type `X509-EXTERNAL`.
+Its `issuerRevocationStatus` records the issuer information available at admission
+(`good` or `unknown`). A known revoked leaf fails admission. For a newly admitted
+Identity Certificate, `sharedKey` records whether another registration at this RA
+already authorized the same public key for that account at admission. These fields describe
+that admission decision. Subsequent changes to other registrations do not alter it.
+Older bindings carried forward retain their recorded facts. The token carries the
+fingerprint and type in the role-specific array defined by ANS-6.
+
+For V3, the latest published certificate snapshot determines which leaves can appear in fresh
+evidence. The TL MUST exclude expired and retired leaves from status tokens. An empty identity
+set authorizes no caller certificate. An empty server set makes the registration `EXPIRED`
+immediately. The badge continues to show its state and history, and the token endpoint returns
+`410` until recovery. The TL MUST send `Cache-Control: no-store` with this response.
+A reader can check again after a replacement is published. Only revocation is terminal. The account's domain-proof
+reuse deadline has no effect on the public state or the token's lifetime.
+
 **Checkpoints and tiles.** The raw checkpoint at `GET /checkpoint` is a C2SP signed note. Its
 primary signature line carries `<4-byte keyhash> ‖ <ASN.1 DER ECDSA signature over SHA-256(note
 body)>`, base64-encoded per the note format; a standard-JWS additional-signer line is appended to

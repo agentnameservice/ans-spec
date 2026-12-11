@@ -18,11 +18,10 @@ pki/
 
 ## Certificate Hierarchy
 
-ANS uses two independent CA hierarchies. **Hierarchy 1** (AWS
+This bundle covers two private issuance hierarchies. **Hierarchy 1** (AWS
 Private CA) issues v1 identity certs; **Hierarchy 2** (GoDaddy
 Private CA) issues v2 identity certs. Both are present in the
-prod bundle and must be trusted to verify identity certs from
-either API version.
+prod bundle. A peer selecting private mTLS trust anchors can use the appropriate hierarchy. An external Identity Certificate may require another trust anchor supplied by the deployment. DPoP verifies the registered leaf against signed ANS evidence under [ANS-6](../spec/ans-6-agent-authentication.md).
 
 ```text
 Hierarchy 1 — AWS Private CA (v1 identity certs)

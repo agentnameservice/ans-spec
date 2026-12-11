@@ -9,8 +9,10 @@ Audience: implementers of ANS registration, discovery and verification
 ## 1. Scope
 
 An ANSName identifies a registration for a service at a verified DNS hostname. The operator
-chooses at registration whether the name includes a software version. Either form can be used
-with a Server Certificate alone or with an additional Identity Certificate. ANS-1 defines
+chooses at registration whether the name includes a software version (§2). Either form can serve
+an endpoint with a Server Certificate alone. An owner may authorize an Identity Certificate at
+registration or later to authenticate outbound calls. Certificate changes preserve the
+registration's name and identifier. ANS-1 defines
 [registration and lifecycle operations](ans-1-registration.md).
 
 ## 2. The ANSName
@@ -58,7 +60,9 @@ separate registration with its own ID, authorized credentials, status and signed
 A new registration does not rename, combine or retire any existing one.
 
 Within an RA, all ACTIVE or DEPRECATED registrations on one host MUST belong to the same
-owner account. This applies to both name forms. The RA rejects a new request if a different
+owner account. This applies to both name forms. An activated registration that the TL reports
+as `EXPIRED` still holds its host until it is revoked, because its owner can recover it
+([ANS-1 §7.3](ans-1-registration.md#73-expiry)). The RA rejects a new request if a different
 account already holds the host (`409 AGENT_HOST_TAKEN`). Concurrent requests may be pending,
 but only one account may acquire the host at activation. A pending request reserves its exact
 name without granting its account rights to the rest of the host.
@@ -90,82 +94,70 @@ A registration that the TL reports as `EXPIRED` keeps its name until it is revok
 
 ## 3. The Identity Certificate
 
-When a registrant submits `identityCsrPEM`, the RA's Private CA issues an Identity Certificate. The binding runs through both artifacts:
+The authenticated owner authorizes the leaf for a specific registration. The RA MUST accept qualifying owner-supplied Identity Certificates. It MAY also offer issuance from a private CA against a signed PKCS#10 request. An external certificate may come from a public or private issuer accepted by the RA.
 
-- **The CSR MUST carry the registration's full ANSName as exactly one `uniformResourceIdentifier` SAN and the registration's `agentHost` as exactly one `dNSName` SAN.** The RA validates both SANs against the registration before signing; a CSR naming any other identifier, omitting either SAN, or carrying more than one entry for either type is rejected.
-- **If the CSR sets a Common Name it MUST equal `agentHost`.** The CN is optional.
-- **The issued certificate carries exactly one ANSName URI SAN and exactly one `agentHost` DNS SAN**, with `digitalSignature` key usage and the `clientAuth` extended key usage — it is minted as a TLS client certificate — and a CA-configured validity window.
-- Server CSRs must include the agent FQDN as a DNS SAN. An ANS URI SAN is not required.
+### 3.1 Hostname coverage
 
-| Property | Value |
+For either certificate role, the RA MUST require a DNS subject alternative name (`dNSName`) matching the
+registration's `agentHost` under RFC 9525. This applies to admission, issuance and renewal. A wildcard
+matches one complete leftmost label. For example, `*.example.com` covers `agent.example.com` , but neither
+`example.com` nor `api.agent.example.com` . The Common Name and URI SANs cannot supply DNS coverage.
+
+Additional SANs are permitted. An `ans://` URI is optional. If an Identity Certificate or its CSR contains an ANS URI SAN, each such URI MUST match the registration's full ANSName. Compare the scheme and DNS host case-insensitively and require the complete ANSName form in §2.
+
+### 3.2 Certificate admission
+
+The RA MUST verify that an imported leaf is a currently valid end-entity certificate with a valid chain to an issuer accepted under its published policy. The owner may supply intermediates. A submitted chain cannot introduce a new trust anchor. The RA MUST check the public key's algorithm, strength and permitted use for at least one supported method in the requested role.
+
+For issuance the RA MUST validate the CSR signature and apply the same admission checks to
+the resulting certificate. The issuer MUST authorize every identity it certifies, including
+extra DNS names, wildcard names and workload URIs. It MUST omit or reject an unauthorized SAN.
+Proof for the registration host alone cannot authorize issuance for another identity.
+
+The RA MUST publish its supported keys, issuers, and policy for unavailable issuer-revocation information. At admission it MUST check available issuer revocation information and reject a known revoked leaf. If policy allows admission when issuer status is unavailable, the RA records `unknown`. This admission result is not an ongoing assertion of issuer status.
+
+| Intended use | Certificate requirements |
 | --- | --- |
-| Issuer | Private CA operated by the RA |
-| SAN type (1) | `uniformResourceIdentifier` |
-| SAN value (1) | The full assigned ANSName, in either form, validated against the CSR |
-| SAN type (2) | `dNSName` |
-| SAN value (2) | `agentHost` (the registered FQDN; exactly one entry, no wildcard) |
-| Common Name | Optional; when present it MUST equal `agentHost` |
-| Key usage | `digitalSignature`; EKU `clientAuth` |
-| Purpose | Identifies the registration during TLS client authentication |
+| Server TLS | The key, Key Usage and Extended Key Usage (EKU) must permit TLS server authentication. |
+| ANS-6 Method A (mTLS caller) | The key and its extensions must permit TLS client authentication under the peer's TLS policy. The peer must trust the chain for that purpose. |
+| ANS-6 Method B (DPoP caller) | P-256 signing key for ES256. If Key Usage is present, it must include `digitalSignature`. EKU may be absent or include `anyExtendedKeyUsage`, `serverAuth`, or `clientAuth`. |
 
-The Identity Certificate requires both a URI SAN (the full ANSName) and a DNS SAN (the registered `agentHost`). Under ANS-6 Method A (mTLS, badge or SCITT evidence), verifiers compare the DNS SAN and, when present, the Common Name against the host named by the URI SAN ([ANS-6 §6.1](ans-6-agent-authentication.md#61-handshake-and-identity-extraction)).
+Method B verifies a signed request with the registered public key. An otherwise qualifying public TLS certificate with only `serverAuth` can serve a DPoP caller even though it cannot authenticate a TLS client.
 
-The `ans://` scheme is syntactically valid per RFC 3986 §3.1 and permitted in URI SANs per RFC 5280 §4.2.1.6. CA/B Forum Baseline Requirements prohibit `uniformResourceIdentifier` SANs in publicly trusted server certificates (BR §7.1.2.7.12). A Public CA cannot issue this certificate. Only a Private CA, operating under its own issuance policy, can.
-Identity Certificates MUST NOT be brought-your-own (BYOC): a rogue CA could otherwise issue an Identity Certificate for `ans://v1.0.0.payments.example.com`, and the TL would seal it as if the RA had validated it. The registration request accepts no identity-certificate BYOC input — only a CSR.
+A certificate with a SPIFFE URI and a matching DNS SAN can qualify. Its trust-domain name does not supply DNS coverage. Peers using an X.509-SVID for mTLS must also validate it under their SPIFFE trust policy. A certificate acceptable under the RA's admission policy can still be unsuitable for a particular peer or method.
+
+### 3.3 Authorization and key sharing
+
+The RA MUST bind the full leaf fingerprint to the registration and certificate role in signed evidence. An imported Identity Certificate is recorded as `X509-EXTERNAL`. Import establishes no organizational assurance.
+
+At a given RA, a public key currently authorized for identity use by one owner account MUST NOT also be
+admitted for identity use by another account. Compare the public key, including across different
+certificates containing that key. The RA may authorize the same key on several registrations of the same
+account and records whether the key was already authorized on another registration when admitted. Anyone
+holding a shared private key can authenticate for every registration that authorizes it. Published
+evidence need not identify the other registrations or their owners.
 
 ## 4. mTLS with Identity Certificates
 
-The RA's Private CA issues Identity Certificates that ANS-aware callers and callees present during the mTLS
-handshake — the `clientAuth` EKU (§3) is what makes the certificate presentable at the TLS layer. The
-handshake authenticates each party's ANSName, and a separate badge check (step 6 of the handshake sequence
-below) confirms the registered identity in the TL. The handshake itself runs between agents; ANS components issue
-and attest the certificates but are not in the connection path.
+For a caller using mTLS, the TLS handshake proves possession of the private key and the peer validates the
+certificate under its own TLS trust and purpose policy. The peer then verifies the caller's claimed
+registration and the presented leaf fingerprint against current ANS evidence as specified in
+[ANS-6](ans-6-agent-authentication.md) . Neither DNS SAN coverage nor a successful TLS handshake selects a
+registration.
 
-### 4.1 Mutual TLS handshake
-
-1. Caller sends `ClientHello`.
-2. Server returns Server Certificate plus `CertificateRequest`.
-3. Caller presents its Identity Certificate.
-4. Server verifies the caller's Identity Certificate against the ANS Private CA's published trust anchor.
-5. mTLS tunnel established. The caller knows the server's FQDN; the server knows the caller's ANSName.
-6. Caller verifies the server's registered identity via `_ans-badge` TXT record or TL query.
-
-### 4.2 Handshake scenarios across registration shapes
-
-Steps 3 and 4 of the handshake sequence above require the party being authenticated to hold an Identity Certificate. Four scenarios cover the combinations:
-
-- **Identity-bearing callee, identity-bearing caller.** Standard mTLS. Both parties present Identity Certificates and verify the other against the ANS Private CA. The caller verifies the server's fingerprint at step 6 against the sealed badge; the server learns the caller's ANSName.
-- **Server-Certificate-only callee, identity-bearing caller.** Steps 3 and 4 run for the caller: the callee verifies the caller's Identity Certificate against the ANS Private CA. The callee authenticates itself via its Server Certificate only; the caller verifies the server's identity at step 6 against the badge sealed for the registration.
-- **Identity-bearing callee, Server-Certificate-only caller.** Steps 3 and 4 collapse: the caller has no
-  Identity Certificate to present, so step 5 establishes a server-authenticated TLS session rather than mTLS.
-  The callee authenticates via its Server and Identity Certificates; the caller is anonymous at the TLS layer
-  and MUST authenticate through application-layer means (API key, OAuth, delegation token).
-- **Both Server-Certificate-only.** Both parties authenticate via Server Certificates only; the session is server-authenticated TLS with no ANS Identity Certificate on either side. Step 6 (badge or TL verification) still runs on the callee.
-
-DANE (`_443._tcp` TLSA) remains an optional additional pinning check across all scenarios.
-
-The combination a callee presents is fixed at registration ([ANS-1
-§7.2](ans-1-registration.md#72-registrations-without-an-identity-certificate)): a registration created
-without an Identity CSR cannot add an Identity Certificate later, and an identity-bearing registration rolls
-its certificate via rotation without changing the combination. Callers therefore learn a stable
-authentication shape from the sealed badge and do not need to re-discover the agent across certificate rolls.
+A registration without an Identity Certificate can serve an ANS-authenticated endpoint using its Server Certificate. To authenticate as a caller under either ANS-6 method it first needs an authorized Identity Certificate. The same qualifying leaf can be registered separately for both roles.
 
 ## 5. Conformance
 
-A conformant ANS-2 implementation:
-
-1. Constructs and parses both ANSName forms under §2 and enforces the host, uniqueness and coexistence rules.
-2. Validates that an Identity CSR carries exactly one `uniformResourceIdentifier` SAN (the registration's full ANSName) and exactly one `dNSName` SAN (`agentHost`), rejects a CSR that sets a Common Name disagreeing with `agentHost` (the CN is optional), and rejects identity-certificate BYOC input.
-3. Issues Identity Certificates that carry exactly one `uniformResourceIdentifier` SAN (the ANSName) and exactly one `dNSName` SAN (`agentHost`), with an optional Common Name equal to `agentHost` when present, and the `clientAuth` EKU.
-4. Supports the mTLS handshake semantics for caller-side and callee-side roles across the four authentication shapes named above.
+A conformant implementation constructs and parses both ANSName forms under §2, enforces the host, uniqueness and coexistence rules, applies the certificate admission rules in §3 throughout the certificate lifecycle, and verifies current role-specific bindings under ANS-6.
 
 ## 6. Security considerations
 
-### 6.1 Identity Certificate forgery
-
-The RA validates the Identity CSR against the assigned ANSName and registered host before issuance.
-A verifier checks the presented certificate against the signed evidence for that registration.
-Several registrations can share a host, and a hostname match alone cannot select among them.
+Authorization is scoped to the entire certificate. Renewing a leaf changes its fingerprint even when the
+key is reused. A historical registration receipt cannot show that the credential remains authorized.
+Retirement removes the ANS binding and does not revoke an external certificate at its issuer. A peer
+applying TLS issuer-revocation policy may therefore reject a certificate while its ANS binding is still
+present.
 
 ## 7. References
 
@@ -174,4 +166,5 @@ Several registrations can share a host, and a hostname match alone cannot select
 - ANS-4 specification: [`ans-4-transparency.md`](ans-4-transparency.md). Sealed events, badge endpoint.
 - [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986) URI generic syntax (`ans://` scheme validity).
 - [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280) X.509 (URI SANs, revocation).
+- [RFC 9525](https://www.rfc-editor.org/rfc/rfc9525) Service identity and DNS wildcard matching.
 - [RFC 8555](https://www.rfc-editor.org/rfc/rfc8555) ACME (FQDN domain-control proof).

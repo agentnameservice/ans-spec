@@ -174,15 +174,10 @@ paths:
         - Registration
       summary: Register a new agent with the ANS
       description: |
-        Registers a new agent with the Agent Name Service.
-
-        The Registration Authority (RA) validates the agent's identity and
-        submitted information, then interacts with the CA to issue certificates
-        or validates provided (BYOC) server certificates.
-
-        The request MUST include an identity CSR. The request can optionally
-        include a server CSR (for RA-issued server cert) or a BYOC server
-        certificate with its chain.
+        Supply exactly one server CSR or server leaf. The owner may also authorize an
+        identity leaf, request private identity issuance where offered, or omit both.
+        The RA reuses eligible owner-account domain proof under ANS-1 §4.2.1 and
+        returns any outstanding validation, issuance, or DNS steps.
       operationId: registerAgent
       requestBody:
         description: Agent registration request
@@ -193,7 +188,7 @@ paths:
               $ref: '#/components/schemas/AgentRegistrationRequest'
       responses:
         '202':
-          description: Registration accepted, pending validation
+          description: Registration accepted. Follow the returned next steps.
           content:
             application/json:
               schema:
@@ -277,21 +272,94 @@ paths:
   # ──────────────────────────────────────────────────────────────────
   # Registration Validation
   # ──────────────────────────────────────────────────────────────────
+  /ans/agents/{agentId}/domain-validation:
+    post:
+      tags: [Registration]
+      summary: Start independent domain validation
+      description: |
+        Available to the owner of a pending or activated, unrevoked registration,
+        including during certificate lapse. The target defaults to the agent host.
+        DNS-01 may target a DNS ancestor other than a public suffix. HTTP-01 may
+        target only the agent host. Follow the challenge using verify-acme and
+        its validationId. Existing proof remains usable up to its own deadline.
+      operationId: startDomainValidation
+      parameters:
+        - $ref: '#/components/parameters/AgentIdPath'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                domain:
+                  type: string
+                  format: hostname
+                method:
+                  type: string
+                  enum: [DNS_01, HTTP_01]
+                  default: DNS_01
+      responses:
+        '202':
+          description: Challenge issued to the authenticated account for the specified domain
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [validationId, domain, challenge]
+                properties:
+                  validationId:
+                    type: string
+                  domain:
+                    type: string
+                    format: hostname
+                  challenge:
+                    $ref: '#/components/schemas/ChallengeInfo'
+        '401':
+          description: Authentication required
+        '403':
+          description: Registration not owned by the caller
+        '404':
+          description: Registration not found
+        '409':
+          description: Registration is terminal
+        '422':
+          description: Invalid challenge domain or method
+
   /ans/agents/{agentId}/verify-acme:
     post:
       tags:
         - Registration
-      summary: Trigger ACME validation
+      summary: Complete registration validation or a standalone domain challenge
       description: |
-        Initiates domain control validation. The AHP calls this after placing
-        the ACME challenge token. The RA validates domain control, which is
-        required before issuing both server and identity certificates.
+        For a pending registration, follows the original registration challenge or
+        reuses qualifying domain proof. Supplying a validationId instead completes
+        just that owner-scoped domain challenge, even on an activated registration.
+        The challenge must be unexpired and bound to the same owner, registration,
+        domain and method. Completion records proof without issuing a certificate
+        or applying a pending update.
       operationId: validateRegistration
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [validationId]
+              properties:
+                validationId:
+                  type: string
       responses:
+        '200':
+          description: Standalone challenge completed. A retry returns the original proof deadline.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainProof'
         '202':
-          description: Validation successful, certificates pending
+          description: Registration validation accepted. Follow the returned status and next steps.
           content:
             application/json:
               schema:
@@ -373,8 +441,11 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
           description: |
-            Another account activated a registration on this host first
-            (AGENT_HOST_TAKEN). This request was cancelled.
+            The request was not accepted. Either it needs fresh domain proof
+            (DOMAIN_VALIDATION_REQUIRED; follow details.validationUrl, then
+            retry against current state), or another account activated a
+            registration on this host first and this request was cancelled
+            (AGENT_HOST_TAKEN).
           content:
             application/json:
               schema:
@@ -405,12 +476,9 @@ paths:
 
         **Ownership enforced:** Returns 403 if caller does not own the agent.
 
-        For ACTIVE agents: Revokes due to key compromise, decommissioning, or
-        other security reasons. Certificate added to CRL, registry entry flagged.
-
-        For PENDING registrations (PENDING_CERTS or PENDING_DNS): Cancels
-        the registration, revokes any already-issued certificates.
-
+        Revocation terminates the registration and its ANS authorizations. It does
+        not revoke imported certificates at their issuers. Domain proof is not
+        required to revoke or cancel.
         PENDING_VALIDATION registrations are not cancellable and will
         auto-expire.
       operationId: revokeAgent
@@ -513,6 +581,7 @@ paths:
       description: |
         Submits a CSR for the agent's server certificate.
         The response contains a `csrId` matching `CertificateResponse.csrId`.
+        Authorization of the issued leaf requires eligible domain proof.
       operationId: submitServerCsr
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
@@ -547,6 +616,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/DomainValidationRequired'
         '422':
           description: Invalid CSR
           content:
@@ -566,9 +637,10 @@ paths:
         - Certificate Management
       summary: Submit server certificate renewal
       description: |
-        Initiates server certificate renewal. Supports CSR path (RA issues)
-        or BYOC path (client provides certificate). Only one pending renewal
-        allowed per agent.
+        Supply a CSR or imported server leaf, including to restore a registration
+        with no usable server binding. The RA checks the owner's current domain
+        proof and returns any additional issuer or validation steps. A new leaf
+        is authorized when its binding is published.
       operationId: submitServerCertRenewal
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
@@ -604,7 +676,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
-          description: Pending renewal already exists
+          description: |
+            Pending renewal already exists, or DOMAIN_VALIDATION_REQUIRED.
+            For the latter, details.validationUrl identifies the domain-validation operation.
           content:
             application/json:
               schema:
@@ -665,8 +739,8 @@ paths:
         - Certificate Management
       summary: Cancel pending renewal
       description: |
-        Cancels the pending server certificate renewal. Marks associated CSR
-        as REJECTED if applicable. Client can immediately submit a new renewal.
+        Cancels only the pending renewal request. This neither retires an authorized
+        leaf nor restores a retired binding.
       operationId: cancelServerCertRenewal
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
@@ -710,8 +784,9 @@ paths:
         - Certificate Management
       summary: Verify ACME challenges for pending server cert renewal
       description: |
-        Triggers ACME validation for external agents only.
-        DNS-01 or HTTP-01 challenge verification.
+        Complete any required renewal challenge. The owner's domain proof must
+        still qualify when the RA accepts the change. A successful renewal is
+        published as a complete certificate snapshot.
       operationId: verifyRenewalAcme
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
@@ -746,6 +821,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/DomainValidationRequired'
         '422':
           description: Validation failed
           content:
@@ -807,8 +884,12 @@ paths:
     post:
       tags:
         - Certificate Management
-      summary: Submit identity certificate CSR
-      description: Submits a CSR for the agent's identity certificate.
+      summary: Add an identity certificate
+      description: |
+        The registration owner supplies an external leaf or requests private
+        issuance where offered. The registration may have no current identity
+        binding. An addition requires domain proof and certificate admission
+        under ANS-1 and ANS-2. The key holder proves possession at runtime.
       operationId: submitIdentityCsr
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
@@ -817,14 +898,16 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/CsrSubmissionRequest'
+              $ref: '#/components/schemas/IdentityCertificateSubmission'
       responses:
         '202':
-          description: CSR accepted
+          description: CSR accepted for issuance, or imported leaf accepted for publication
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/CsrSubmissionResponse'
+                oneOf:
+                  - $ref: '#/components/schemas/CsrSubmissionResponse'
+                  - $ref: '#/components/schemas/BindingAccepted'
         '401':
           description: Authentication failed
           content:
@@ -843,8 +926,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: |
+            Registration is ineligible, an identity key is unavailable for this account,
+            or DOMAIN_VALIDATION_REQUIRED with details.validationUrl.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '422':
-          description: Invalid CSR
+          description: Invalid certificate or CSR, or private identity issuance unavailable
           content:
             application/json:
               schema:
@@ -855,6 +946,58 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+
+  /ans/agents/{agentId}/certificates/identity/{fingerprint}:
+    delete:
+      tags: [Certificate Management]
+      summary: Retire one identity certificate binding
+      description: |
+        Withdraw only this registration's identity binding, including its last one.
+        A known retired binding is idempotent. Current domain proof is not required.
+        An empty identity set leaves no authorized ANS caller credential.
+      operationId: retireIdentityCertificate
+      parameters:
+        - $ref: '#/components/parameters/AgentIdPath'
+        - $ref: '#/components/parameters/LeafFingerprint'
+      responses:
+        '202':
+          description: Retirement accepted. Consult fresh published evidence for the result.
+        '401':
+          description: Authentication required
+        '403':
+          description: Registration not owned by the caller
+        '404':
+          description: Unknown registration or fingerprint for this role
+        '409':
+          description: Registration is terminal
+        '422':
+          description: Invalid fingerprint
+
+  /ans/agents/{agentId}/certificates/server/{fingerprint}:
+    delete:
+      tags: [Certificate Management]
+      summary: Retire one server certificate binding
+      description: |
+        Withdraw only this registration's server binding, including its last one.
+        A known retired binding is idempotent. Current domain proof is not required.
+        An empty server set makes current status EXPIRED until a replacement is published.
+      operationId: retireServerCertificate
+      parameters:
+        - $ref: '#/components/parameters/AgentIdPath'
+        - $ref: '#/components/parameters/LeafFingerprint'
+      responses:
+        '202':
+          description: Retirement accepted. Consult fresh published evidence for the result.
+        '401':
+          description: Authentication required
+        '403':
+          description: Registration not owned by the caller
+        '404':
+          description: Unknown registration or fingerprint for this role
+        '409':
+          description: Registration is terminal
+        '422':
+          description: Invalid fingerprint
 
   # ──────────────────────────────────────────────────────────────────
   # CSR Status
@@ -1366,6 +1509,16 @@ components:
   # ──────────────────────────────────────────────────────────────────
   # Reusable parameters
   # ──────────────────────────────────────────────────────────────────
+  responses:
+    DomainValidationRequired:
+      description: |
+        DOMAIN_VALIDATION_REQUIRED. The mutation was not accepted. Follow
+        details.validationUrl to obtain proof, then retry against current state.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
   parameters:
     AgentIdPath:
       name: agentId
@@ -1375,6 +1528,14 @@ components:
       schema:
         type: string
         format: uuid
+    LeafFingerprint:
+      name: fingerprint
+      in: path
+      required: true
+      description: SHA-256 of the DER-encoded leaf, without the SHA256 prefix
+      schema:
+        type: string
+        pattern: '^[0-9a-f]{64}$'
     IdentityIdPath:
       name: identityId
       in: path
@@ -1526,6 +1687,12 @@ components:
           minItems: 1
           items:
             $ref: '#/components/schemas/AgentEndpoint'
+        identityCertificatePEM:
+          type: string
+          description: PEM-encoded identity leaf authorized by the owner.
+        identityCertificateChainPEM:
+          type: string
+          description: Optional intermediate certificates for the imported identity leaf.
         serverCsrPEM:
           type: string
         serverCertificatePEM:
@@ -1539,6 +1706,14 @@ components:
         - agentDisplayName
         - agentHost
         - endpoints
+      allOf:
+        - oneOf:
+            - required: [serverCsrPEM]
+            - required: [serverCertificatePEM]
+        - not:
+            required: [identityCsrPEM, identityCertificatePEM]
+        - $ref: '#/components/schemas/ServerChainRequiresLeaf'
+        - $ref: '#/components/schemas/IdentityChainRequiresLeaf'
 
     AgentRevocationRequest:
       type: object
@@ -1621,6 +1796,8 @@ components:
           format: date-time
         registrationPending:
           $ref: '#/components/schemas/RegistrationPending'
+        domainValidation:
+          $ref: '#/components/schemas/DomainProof'
         links:
           type: array
           items:
@@ -1669,6 +1846,29 @@ components:
         expiresAt:
           type: string
           format: date-time
+
+    DomainProof:
+      type: object
+      description: |
+        The owner's proof for the registered host or an eligible DNS ancestor.
+        The window runs from validatedAt up to but excluding reusableUntil.
+        A proof may already be expired or have been invalidated early.
+      required: [domain, method, validatedAt, reusableUntil, reusable]
+      properties:
+        domain:
+          type: string
+          format: hostname
+        method:
+          type: string
+          enum: [DNS_01, HTTP_01]
+        validatedAt:
+          type: string
+          format: date-time
+        reusableUntil:
+          type: string
+          format: date-time
+        reusable:
+          type: boolean
 
     AgentLifecycleStatus:
       type: string
@@ -1791,10 +1991,12 @@ components:
         agentUrl:
           type: string
           format: uri
+          description: The hostname must equal the registered agentHost.
           example: https://myagent.example.com/mcp
         metaDataUrl:
           type: string
           format: uri
+          description: The hostname must equal the registered agentHost.
         metaDataHash:
           type: string
           pattern: '^SHA256:[a-f0-9]{64}$'
@@ -1841,6 +2043,7 @@ components:
         csrId:
           type: string
           format: uuid
+          description: Present for a certificate requested by CSR.
         certificateSubject:
           type: string
           nullable: true
@@ -1868,7 +2071,6 @@ components:
           type: string
           nullable: true
       required:
-        - csrId
         - certificatePEM
         - certificateValidFrom
         - certificateValidTo
@@ -1920,6 +2122,44 @@ components:
         - submittedAt
         - updatedAt
 
+    IdentityCertificateSubmission:
+      type: object
+      properties:
+        csrPEM:
+          type: string
+        identityCertificatePEM:
+          type: string
+        identityCertificateChainPEM:
+          type: string
+      oneOf:
+        - required: [csrPEM]
+        - required: [identityCertificatePEM]
+      allOf:
+        - $ref: '#/components/schemas/IdentityChainRequiresLeaf'
+
+    IdentityChainRequiresLeaf:
+      type: object
+      anyOf:
+        - not:
+            required: [identityCertificateChainPEM]
+        - required: [identityCertificatePEM]
+
+    ServerChainRequiresLeaf:
+      type: object
+      anyOf:
+        - not:
+            required: [serverCertificateChainPEM]
+        - required: [serverCertificatePEM]
+
+    BindingAccepted:
+      type: object
+      required: [fingerprint]
+      properties:
+        fingerprint:
+          type: string
+          pattern: '^SHA256:[0-9a-f]{64}$'
+          description: SHA-256 of the accepted DER leaf.
+
     ServerCertificateRenewalRequest:
       type: object
       properties:
@@ -1932,16 +2172,19 @@ components:
       oneOf:
         - required: [serverCsrPEM]
         - required: [serverCertificatePEM]
+      allOf:
+        - $ref: '#/components/schemas/ServerChainRequiresLeaf'
 
     RenewalSubmissionResponse:
       type: object
+      description: Follow nextStep while a renewal is pending. A completed request may omit pending challenge timing and next steps.
       properties:
         renewalType:
           type: string
           enum: [SERVER_CSR, SERVER_BYOC]
         status:
           type: string
-          enum: [PENDING_VALIDATION, ISSUING_CERTIFICATE]
+          enum: [PENDING_VALIDATION, ISSUING_CERTIFICATE, COMPLETED]
         csrId:
           type: string
           format: uuid
@@ -1966,8 +2209,11 @@ components:
       required:
         - renewalType
         - status
-        - expiresAt
-        - nextStep
+      anyOf:
+        - properties:
+            status:
+              enum: [COMPLETED]
+        - required: [expiresAt, nextStep]
 
     RenewalStatusResponse:
       type: object
@@ -2004,8 +2250,11 @@ components:
       required:
         - renewalType
         - status
-        - expiresAt
-        - nextStep
+      anyOf:
+        - properties:
+            status:
+              enum: [COMPLETED, FAILED, EXPIRED]
+        - required: [expiresAt, nextStep]
 
     RenewalVerificationResponse:
       type: object
