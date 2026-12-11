@@ -33,6 +33,15 @@ threat modeling framework to the ANS architecture. Maps threats and mitigations
 across all seven layers, from foundation models through the agent ecosystem,
 using a concrete multi-agent travel-booking scenario.
 
+### Citing the specifications
+
+For ANS-0 through ANS-6 and the DNS discovery profiles, link to the document at a
+specific commit SHA to cite its exact working text. An individual document may be
+marked `Draft` when its text is provisional.
+
+To cite a published specification release, use its `spec-vMAJOR.MINOR` tag as defined in
+[ANS governance §6.3](https://github.com/agentnameservice/governance/blob/main/GOVERNANCE.md#63-specification-releases).
+
 ## Related
 
 **[trust-index-spec](https://github.com/agentnameservice/trust-index-spec)** —
