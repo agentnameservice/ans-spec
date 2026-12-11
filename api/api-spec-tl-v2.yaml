@@ -3,31 +3,10 @@ info:
   title: ANS Transparency Log API
   version: "2.0.0"
   description: |
-    OpenAPI contract for the ANS Transparency Log (`ans-tl`). Paths
-    match the reference TL's swagger byte-for-byte — `/v1/agents/*`,
-    `/v1/log/*`, `/v1/internal/*`, C2SP tlog-tiles at root
-    (`/checkpoint`, `/root-keys`, `/tile/*`), and
-    `/internal/v1/producer-keys/*` for admin CRUD.
-
-    Behavioral parity with the reference TL:
-
-      - Event envelope is the V2 shape — nested `{payload:{logId,
-        producer:{event, keyId, signature}}, schemaVersion:"V2",
-        signature, status}`. V2 evolves the reference V1 with
-        unified `identityCerts[]` / `serverCerts[]` arrays, typed
-        `dnsRecordsProvisioned[]` records, and `SHA256:`-prefixed
-        fingerprints. V0 + V1 schemas are served for historical
-        verifier backwards compatibility (never emitted).
-      - Receipts are SCITT COSE_Sign1 (RFC 8152 tag 18) with VDS 1
-        (RFC 9162_SHA256) and the VDP inclusion proof in the
-        unprotected header (label 396). See
-        `internal/tl/receipt/constants.go` for the concrete labels.
-      - `/root-keys` emits the sumdb-note verification format
-        byte-for-byte compatible with the reference.
-      - `/internal/v1/producer-keys` admin routes match the reference
-        swagger.yaml snake_case DTOs; the only ans-only extension is
-        `GET /internal/v1/producer-keys/{key_id}` (reference doesn't
-        expose single-record lookup).
+    Registration Authorities submit signed agent events using the route for the
+    event format. The log publishes new agent events in V3 and preserves the
+    original format of earlier entries. Badge and audit reads identify the
+    format of each entry in `schemaVersion`. Verified Identity events use V2.
 
 servers:
   - url: http://localhost:18081
@@ -61,60 +40,65 @@ paths:
   /v1/internal/agents/event:
     post:
       tags: [Transparency Log]
-      summary: Append a signed event to the log
-      description: |
-        Accepts a JCS-canonicalized producer-event body signed with a
-        detached JWS (`X-Signature` header). Successful appends return
-        the Tessera-assigned leaf index and hash; duplicate submissions
-        (same SHA-256(inner event JCS)) return 200 with the original
-        leaf so outbox retries are idempotent.
+      summary: Append a signed V1 agent event
       operationId: appendEvent
       parameters:
-        - name: X-Signature
-          in: header
-          required: true
-          description: |
-            Detached JWS compact serialization over the raw request
-            body. Header shape:
-            `{alg:ES256, kid:<producer-keyId>, typ:JWT, timestamp:<unix-seconds>, raid:<raId>}`.
-            The `raid` value must match the `raId` in the body.
-          schema:
-            type: string
+        - $ref: '#/components/parameters/ProducerSignature'
       requestBody:
         required: true
-        description: JCS-canonicalized inner producer event (≤ 256 KiB).
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ProducerEvent'
+              $ref: '#/components/schemas/ProducerEventV1'
       responses:
         '200':
-          description: |
-            Event logged. On a duplicate submission (identical
-            inner-event JCS hash) the response carries
-            `duplicate: true` + the pre-existing leaf so retries are
-            idempotent. Matches the reference TL's status-code and
-            body shape.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AppendResponse'
+          $ref: '#/components/responses/EventAppended'
         '413':
-          description: Request body exceeds 256 KiB.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
+          $ref: '#/components/responses/EventTooLarge'
         '422':
-          description: |
-            Body fails validation. Codes include
-            `NO_PRODUCER_SIGNATURE`, `INVALID_SIGNATURE_HEADER`,
-            `NOT_FOUND_PRODUCER_KEY`, `INVALID_PRODUCER_KEY`,
-            `MISMATCH_SIGNATURE`, `RAID_MISMATCH`, `INVALID_EVENT`.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
+          $ref: '#/components/responses/InvalidEvent'
+
+  /v2/internal/agents/event:
+    post:
+      tags: [Transparency Log]
+      summary: Append a signed V2 agent event
+      operationId: appendEventV2
+      parameters:
+        - $ref: '#/components/parameters/ProducerSignature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProducerEventV2'
+      responses:
+        '200':
+          $ref: '#/components/responses/EventAppended'
+        '413':
+          $ref: '#/components/responses/EventTooLarge'
+        '422':
+          $ref: '#/components/responses/InvalidEvent'
+
+  /v3/internal/agents/event:
+    post:
+      tags: [Transparency Log]
+      summary: Append a signed V3 agent event
+      operationId: appendEventV3
+      parameters:
+        - $ref: '#/components/parameters/ProducerSignature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: './tl-response-schema-v3.json#/definitions/Event'
+      responses:
+        '200':
+          $ref: '#/components/responses/EventAppended'
+        '413':
+          $ref: '#/components/responses/EventTooLarge'
+        '422':
+          $ref: '#/components/responses/InvalidEvent'
 
   # ──────────────────────────────────────────────────────────────
   # Transparency Log — verifier reads (public under public-read)
@@ -661,13 +645,8 @@ paths:
       tags: [Tlog Tiles]
       summary: TL event JSON schema for a given version
       description: |
-        Returns the JSON schema for the requested TL event version.
-        V0 and V1 bodies are the production schemas fetched from
-        `transparency.ans.godaddy.com/v1/log/schema/{V0,V1}`,
-        served here for historical-verifier backwards compatibility.
-        V2 is the shape *this* server emits on the wire (evolution
-        of V1 with unified cert arrays + typed DNS records). Matches
-        reference swagger §424.
+        Returns the JSON Schema for a sealed agent payload (logId and producer)
+        in the requested version. Earlier schemas remain available to readers.
       operationId: getSchemaByVersion
       parameters:
         - name: version
@@ -675,7 +654,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [V0, V1, V2]
+            enum: [V0, V1, V2, V3]
       responses:
         '200':
           description: Embedded JSON schema document.
@@ -963,7 +942,35 @@ components:
         configured admin-groups list. Verifier GETs are anonymous
         when `cfg.auth.public-read: true`.
 
+  responses:
+    EventAppended:
+      description: The entry was sealed. Retrying the same event returns its existing log position.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/AppendResponse' }
+    EventTooLarge:
+      description: The signed body exceeds 256 KiB.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    InvalidEvent:
+      description: |
+        The signature, producer, event format or registration transition
+        is invalid. Codes include `NO_PRODUCER_SIGNATURE`,
+        `INVALID_SIGNATURE_HEADER`, `NOT_FOUND_PRODUCER_KEY`,
+        `INVALID_PRODUCER_KEY`, `MISMATCH_SIGNATURE`, `RAID_MISMATCH`,
+        `INVALID_EVENT`.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
   parameters:
+    ProducerSignature:
+      name: X-Signature
+      in: header
+      required: true
+      description: Detached JWS over the JCS-encoded event. The protected raid identifies its RA and matches raId.
+      schema: { type: string }
     AgentIdPath:
       name: agentId
       in: path
@@ -983,7 +990,19 @@ components:
 
   schemas:
     # ── Ingest ─────────────────────────────────────────────────
-    ProducerEvent:
+    ProducerEventV1:
+      allOf:
+        - $ref: '#/components/schemas/HistoricalAgentEvent'
+        - type: object
+          properties:
+            eventType: { type: string, enum: [AGENT_REGISTERED, AGENT_RENEWED, AGENT_REVOKED, AGENT_DEPRECATED, AGENT_REGISTRATION, DOMAIN_VALIDATION, AGENT_ACTIVE, AGENT_REVOCATION] }
+    ProducerEventV2:
+      allOf:
+        - $ref: '#/components/schemas/HistoricalAgentEvent'
+        - type: object
+          properties:
+            eventType: { type: string, enum: [AGENT_REGISTERED, AGENT_RENEWED, AGENT_REVOKED, AGENT_DEPRECATED, AGENT_UPDATED] }
+    HistoricalAgentEvent:
       type: object
       description: |
         The canonical inner-event shape an RA POSTs. Must be
@@ -995,13 +1014,12 @@ components:
         ansName:    { type: string, example: "ans://v1.0.0.agent.example.com" }
         eventType:
           type: string
-          enum: [AGENT_REGISTRATION, DOMAIN_VALIDATION, AGENT_ACTIVE, AGENT_REVOCATION]
         raId:       { type: string, example: "ans-ra-local" }
         issuedAt:   { type: string, format: date-time }
         timestamp:  { type: string, format: date-time }
         agent:
           type: object
-          required: [host, name, version]
+          required: [host, version]
           properties:
             host:    { type: string }
             name:    { type: string }
@@ -1031,31 +1049,22 @@ components:
     # ── Badge + audit ─────────────────────────────────────────
     TransparencyLog:
       type: object
-      description: |
-        Reference-shaped envelope carrying one event + its inclusion
-        proof. The `payload` field matches the signed-envelope
-        payload shape (`logId` + `producer`).
+      description: A sealed entry with its inclusion proof and current status. The event family and schemaVersion identify its payload format.
       required: [payload, schemaVersion, signature, status, merkleProof]
+      oneOf:
+        - properties:
+            schemaVersion: { type: string, enum: [V1, V2] }
+            payload: { $ref: '#/components/schemas/HistoricalLogPayload' }
+        - properties:
+            schemaVersion: { type: string, enum: [V3] }
+            payload: { $ref: './tl-response-schema-v3.json#/definitions/Payload' }
       properties:
         merkleProof:
           $ref: '#/components/schemas/MerkleProof'
-        payload:
-          type: object
-          required: [logId, producer]
-          properties:
-            logId: { type: string, format: uuid }
-            producer:
-              type: object
-              required: [event, keyId, signature]
-              properties:
-                event:     { $ref: '#/components/schemas/ProducerEvent' }
-                keyId:     { type: string }
-                signature: { type: string, description: "Detached JWS" }
-        schemaVersion: { type: string, enum: [V2] }
         signature:     { type: string, description: "TL attestation (detached JWS)" }
         status:
           type: string
-          enum: [ACTIVE, REVOKED, DEPRECATED, EXPIRED, WARNING, VERIFIED]
+          enum: [ACTIVE, REVOKED, DEPRECATED, EXPIRED, WARNING, VERIFIED, UNKNOWN]
         identities:
           type: array
           description: |
@@ -1103,6 +1112,23 @@ components:
           description: |
             Identity badges only — the sealed proof event keys[] is
             quoted from. Omitted when the identity is REVOKED.
+
+    HistoricalLogPayload:
+      type: object
+      required: [logId, producer]
+      properties:
+        logId: { type: string, format: uuid }
+        producer:
+          type: object
+          required: [event, keyId, signature]
+          properties:
+            event:
+              description: A versioned agent event, or a Verified Identity event for V2 identity entries.
+              anyOf:
+                - $ref: '#/components/schemas/HistoricalAgentEvent'
+                - $ref: '#/components/schemas/IdentityProducerEvent'
+            keyId: { type: string }
+            signature: { type: string }
 
     TransparencyLogAudit:
       type: object

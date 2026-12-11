@@ -43,8 +43,7 @@ Your initial agent (a Claude Code session, for example) discovers and connects t
 The interaction operates at two security levels.
 
 The channel uses mTLS with Agent B's Identity Certificate,
-a version-bound credential issued by the RA's private certificate authority,
-binding the connection to a specific agent version and FQDN.
+a credential issued by the RA's private certificate authority for the registered ANSName and FQDN.
 Messages are signed with JWS for non-repudiation:
 the trip request from Claude Code and the proposed itinerary from Agent B each carry a verifiable signature.
 
@@ -220,7 +219,7 @@ Rather than preventing attacks, it detects threats that bypass other layers and 
 Layer 5's audit trails must trace a single user request across a multi-agent chain.
 
 ANS operates at the registration layer:
-the TL proves which agent version was registered, when, and with what certificates.
+the TL records which ANSName was registered, when, and with what certificates.
 COSE receipts prove those events were logged.
 The AIM verifies that live DNS and certificates still match what was sealed.
 
@@ -294,7 +293,7 @@ This layer secures interactions between agents in a multi-agent, multi-provider 
 
 | Threat | Scenario | Mitigation |
 | :--- | :--- | :--- |
-| **Agent Impersonation** | A malicious agent claims to be Agent B but presents an invalid or self-signed certificate during the connection attempt from Claude Code. | mTLS with the Identity Certificate prevents this. The Identity Certificate, issued by a compliant RA, provides version-bound proof. |
+| **Agent Impersonation** | A malicious agent claims to be Agent B but presents an invalid or self-signed certificate during the connection attempt from Claude Code. | mTLS with the Identity Certificate prevents this. The caller verifies the credential against the evidence for the intended registration. |
 | **Discovery Attack** | An attacker compromises Agent C's DNS and points its `_ans-badge` record to a phishing site. | The AIM and DNSSEC provide protection (see Appendix). Without continuous monitoring, Agent B would be directed to a malicious endpoint. |
 | **Sybil Attack** | An attacker creates 10,000 fake "tour provider" agents with bogus reviews to drown out legitimate providers in discovery results. | The RA's validation process (domain control, organizational checks) makes it costly to create fake identities at scale. |
 
@@ -338,7 +337,7 @@ the architecture degrades gracefully.
 | Threat | Scenario | Impact | Mitigation |
 | :--- | :--- | :--- | :--- |
 | **Interop Handshake Failure** | Agent B tries to connect to a legacy Agent C. mTLS presents a certificate Agent C cannot validate. | The booking chain breaks. | The Trust Provisioner (distributes the private CA root to agents' trust stores) checks for Agent C's `_ans-badge` record. When absent, the SDK falls back to one-way TLS with out-of-band credentials. |
-| **Assurance Erosion** | The fallback succeeds, but Agent B has no cryptographic proof of Agent C's specific version. | A spoofing attack at Agent C's infrastructure could go undetected. | The fallback is an explicit downgrade. Trust rests on a shared secret rather than the Identity Certificate. A Gold-tier agent can refuse fallbacks and abort the connection. |
+| **Assurance Erosion** | The fallback succeeds, but Agent B has no cryptographic proof of Agent C's registered identity. | A spoofing attack at Agent C's infrastructure could go undetected. | The fallback is an explicit downgrade. Trust rests on a shared secret rather than the Identity Certificate. A Gold-tier agent can refuse fallbacks and abort the connection. |
 
 ### Multi-hop chain risks
 
@@ -379,7 +378,7 @@ An agent with verified funds and active insurance qualifies for `TRANSACTIONAL` 
 
 ## Conclusion
 
-Identity Certificates enable version-bound trust (Layer 7) while introducing a trust bootstrap challenge
+Identity Certificates identify a registered agent (Layer 7) while introducing a trust bootstrap challenge
 managed by the Trust Provisioner and its fallback mechanisms (ADR 009).
 The TL's sealed events and COSE receipts provide registration-layer forensics (Layer 5);
 transaction-level tracing across hops depends on application-layer correlation

@@ -2,8 +2,8 @@
 
 Status: DRAFT v1.0
 Spec: ANS-5 (Integrity Monitoring)
-Version: 0.1.0
-Date: 2026-05-17
+Version: 0.2.0
+Date: 2026-12-10
 Audience: implementers building or operating the Agent Integrity Monitor (AIM) and verifiers consuming its records
 
 ## 1. Scope
@@ -29,7 +29,11 @@ monitored on their own per-identity cadence (§4.3), independently of the agents
 
 ANS-5 does **not**:
 
-- Score, rank, or filter agents. Trust scoring is out of scope for ANS and lives in a separate `ti-*` layer set. The clean separation matters because some deployments want verification (am I being lied to?) without scoring (is this the best one?), and others want both. ANS-5's verb is **verify**. A conforming AIM MAY be composed into a larger system that also performs scoring, provided the scoring function does not influence verification outcomes.
+- Score, rank, or filter agents. Trust scoring is out of scope for ANS and lives in a separate `ti-*`
+  layer set. The clean separation matters because some deployments want verification (am I being lied
+  to?) without scoring (is this the best one?), and others want both. ANS-5's verb is **verify**. A
+  conforming AIM MAY be composed into a larger system that also performs scoring, provided the scoring
+  function does not influence verification outcomes.
 - Issue revocations or command state changes. Findings are reports; the RA decides what to do with them. ANS-1 specifies the warning event the RA emits when a finding clears quorum; the agent stays ACTIVE. Revocation only happens through the RA's own decision per ANS-1.
 - Specify grade-tier rules for principal bindings. ANS-5 specifies *how* to verify each binding type; *which* bindings are acceptable *when* is grade-tier policy that lives outside ANS.
 
@@ -43,25 +47,37 @@ ANS-5 does **not**:
 
 ## 3. The `VerificationWorker` interface
 
-The `VerificationWorker` interface is the protocol contract for ANS-5: the orchestration layer MUST ensure only ACTIVE registrations are submitted for verification. The worker runs the per-check semantics named in the verification-checks section and produces per-check results. Checks that do not apply to the input registration are omitted (not reported as failures). A conforming implementation MAY emit individual per-check results rather than a single grouped record, provided each is attributable to a verification cycle and carries provenance. The wire format of the AIM's output is implementation-defined.
+The `VerificationWorker` interface is the protocol contract for ANS-5: the orchestration layer MUST
+ensure only ACTIVE registrations are submitted for verification. The worker runs the per-check semantics
+named in the verification-checks section and produces per-check results. Checks that do not apply to the
+input registration are omitted (not reported as failures). A conforming implementation MAY emit
+individual per-check results rather than a single grouped record, provided each is attributable to a
+verification cycle and carries provenance. The wire format of the AIM's output is
+implementation-defined.
 
 ## 4. Verification checks
 
-The AIM verifies each ACTIVE registration independently. A third party must detect misissuance, drift, or compromise without insider access to the registry; the verification checks below implement this through independent trust channels (PKI, DNS/DNSSEC, TL).
+The AIM verifies each ACTIVE registration independently. It attributes findings to the registration
+ID in the context of its issuing RA. The registration keeps its monitoring history across service
+releases, credential changes and publication under a newer event schema. Monitoring compares the public PKI, DNS and log evidence for that registration.
 
 | Check | What the AIM does | Pass condition | Required when |
 | --- | --- | --- | --- |
 | **TL presence** | Query the ANS-4 TL for the registration's most recent sealed event | Inclusion proof verifies against the TL's Signed Tree Head | Always |
 | **DNS pointer** | Authoritative DNS query for the records emitted per ANS-3, with DNSSEC validation when the zone is signed | Records exist, content matches TL-sealed expected values, and DNSSEC validates (when signed) | Always (against the record set the registration's discovery profiles emit, [ANS-3 §6](ans-3-dns-publication.md#6-discovery-profiles)) |
 | **Server Certificate match** | TLS handshake to the operational endpoint, extract certificate fingerprint | Fingerprint matches the value sealed in the TL | When the anchor profile ties to TLS (FQDN; `did:web` resolved domain) |
-| **Identity Certificate match** | Verify identity certificate fingerprint against TL-sealed value (see §4 note below) | Fingerprint matches | Only when ANS-2 versioned registration |
+| **Identity Certificate match** | Verify identity certificate fingerprint against TL-sealed value (see §4 note below) | Fingerprint matches | When the registration has an Identity Certificate |
 | **Schema integrity** | Fetch each endpoint's `metaDataUrl`, hash the document | Hash matches the protocol-keyed entry in the TL `attestations.metadataHashes` map (e.g. `metadataHashes["A2A"]`) | Only when per-endpoint `metaDataHash` values were submitted at registration |
 | **Principal binding (ENS_ENSIP25)** | Resolve ENS name; verify `agent-registration[<registry>][<tokenId>]` text record; verify ERC-8004 registration file lists the ENS name | Both directions agree | Only when `principalBinding.type` is `ENS_ENSIP25` |
-| **Principal binding (ENS_ENSIP26)** | Resolve the ENS name from the agent's principal binding; verify its `agent-endpoint[ans]` text record (ENSIP-26) names one of the agent's ANSNames in URI form (`ans://…`) | Record matches the ANSName of an ACTIVE version of the agent | Only when `principalBinding.type` is `ENS_ENSIP26` |
+| **Principal binding (ENS_ENSIP26)** | Resolve the ENS name from the agent's principal binding; verify its `agent-endpoint[ans]` text record (ENSIP-26) names the linked registration in URI form (`ans://…`) | Record matches the ANSName of the linked ACTIVE registration | Only when `principalBinding.type` is `ENS_ENSIP26` |
 | **Principal binding (DID_WEB)** | Fetch `/.well-known/did.json` from the declared domain | DID document exists with a valid verification method | Only when `principalBinding.type` is `DID_WEB` |
 | **Principal binding (LEI)** | Verify vLEI credential signature against the issuing entity's registered key (Option A) or against the LOU's custom field signature (Option B) per the [lei profile](identity-profiles/lei.md) | Signature valid and LEI ACTIVE in GLEIF database | Only when `principalBinding.type` is `LEI` |
 | **Principal binding (BIOMETRIC_HASH)** | Verify the biometric credential against the declared verifier's public key. The raw biometric data is never transmitted; only a hash or zero-knowledge proof | Credential verifies and matches the registered binding | Only when `principalBinding.type` is `BIOMETRIC_HASH` |
 | **On-chain identity (ERC-8004)** | Verify agentId ownership on the Identity Registry, check Reputation Registry for active feedback | Owner address matches `principalBinding.identifier` | Only when `onChainId` references an ERC-8004 registration |
+
+On a shared host, compare the record value sealed for the registration being checked.
+In a versionless `_ans` or `_ans-badge` record, the `version` field must be absent.
+A record for another registration in the same DNS answer cannot satisfy this check.
 
 **DNS pointer record types.** `_ans` and `_ans-badge` (or `_ra-badge`) TXT records MUST be verified. TLSA and HTTPS/SVCB records SHOULD be verified when the registration's attestation includes them.
 
@@ -69,7 +85,12 @@ The AIM verifies each ACTIVE registration independently. A third party must dete
 
 The verification record records which checks fired; downstream consumers react per their own policy.
 
-**Identity certificate verification note.** The identity certificate is typically a client certificate not presented during a standard TLS handshake to the operational endpoint. Runtime re-verification of the identity certificate fingerprint requires a dedicated identity presentation protocol not currently defined in ANS. Implementations SHOULD record the identity certificate type as evidence; fingerprint re-verification is deferred to a future ANS extension. This check does not contribute to conformance level determination until such an extension is published.
+**Identity certificate verification note.** The identity certificate is typically a client certificate
+not presented during a standard TLS handshake to the operational endpoint. Runtime re-verification of
+the identity certificate fingerprint requires a dedicated identity presentation protocol not currently
+defined in ANS. Implementations SHOULD record the identity certificate type as evidence; fingerprint
+re-verification is deferred to a future ANS extension. This check does not contribute to conformance
+level determination until such an extension is published.
 
 ### 4.1 Check severity
 
@@ -160,7 +181,11 @@ A conformant ANS-5 implementation:
 7. Marks records as `degraded` when the underlying ANS-0 claim was retrieved via the soft-stale fallback.
 
 
-**Optional surface.** Per-binding-type verification coverage (each row in the verification-checks section fires only when the registration carries the corresponding binding); AIM verification cadence is operator-defined. A conforming verifier MUST NOT downgrade integrity scoring solely because a registration omits an optional binding type, and MUST NOT reject a `VerificationRecord` because the AIM omitted an unavailable check.
+**Optional surface.** Per-binding-type verification coverage (each row in the verification-checks
+section fires only when the registration carries the corresponding binding); AIM verification cadence is
+operator-defined. A conforming verifier MUST NOT downgrade integrity scoring solely because a
+registration omits an optional binding type, and MUST NOT reject a `VerificationRecord` because the AIM
+omitted an unavailable check.
 
 **Conformance levels.** Implementations declare their conformance level:
 

@@ -3,8 +3,8 @@
 Status: DRAFT v1.0
 Profile: fqdn (the agent's primary anchor)
 Core: [ANS-0: Identity](../ans-0-identity-anchor.md)
-Version: 0.1.0
-Date: 2026-06-23
+Version: 0.2.0
+Date: 2026-12-10
 Audience: implementers building an ANS-conformant Registration Authority
 
 The `fqdn` profile is the archetype of the proof-of-control gate ([ANS-0 §3](../ans-0-identity-anchor.md#3-the-proof-of-control-gate))
@@ -15,8 +15,8 @@ proven on the agent-registration path, not through the `/v2/ans/identities` API.
 ## 1. Identifier form, canonicalization, selection
 
 - **Form**: a DNS hostname — the agent's `agentHost` (e.g. `agent.example.com`).
-- **Canonicalization**: lowercase; IDNA/punycode A-label form; no trailing dot. The version
-  prefix (`v1.0.0.`) lives only in the ANS-name hostname label, never in the bare FQDN.
+- **Canonicalization**: lowercase; IDNA/punycode A-label form; no trailing dot. ANS-2 constructs the ANSName
+  from this host and an optional version. DNS validation always uses the registered `agentHost`.
 - **Selection**: not lexical and not a kind a client registers through the identity API. The FQDN
   is established by the agent registration itself (ANS-1). A registration loaded without explicit
   anchor metadata is **FQDN-implicit**: its primary anchor is `agentHost`, proven through this

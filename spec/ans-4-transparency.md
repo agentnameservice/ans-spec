@@ -2,8 +2,8 @@
 
 Status: DRAFT v1.0
 Spec: ANS-4 (Transparency & Receipts)
-Version: 0.2.0
-Date: 2026-07-18
+Version: 0.3.0
+Date: 2026-12-10
 Audience: implementers building or operating an ANS Transparency Log (TL), and AHPs and verifiers consuming SCITT receipts
 
 ## 1. Scope
@@ -76,6 +76,45 @@ rather than a duplicate. Receipts are retrieved afterward from the per-object re
 Per-object reads serve one agent's or identity's sealed state: the badge (latest sealed event plus inclusion proof and computed status), the audit history (every event on the object's stream, each with its own proof), the COSE receipt, and — for agents — a status token (§5.2).
 
 Bulk reads are the checkpoint endpoints plus the static C2SP tile surface (§5.2): consumers that want the whole log walk the tiles; there is no separate paginated range API.
+
+### 4.1 Agent event formats
+
+The V2 registration management API can publish V3 agent events. In the TL HTTP API a producer
+submits a V3 event to `POST /v3/internal/agents/event`. The log labels the sealed envelope
+`schemaVersion: "V3"`. Its `payload` conforms to the [V3 agent schema](../api/tl-response-schema-v3.json).
+The same public badge and audit URLs can return entries of different versions. Readers MUST select
+the format of each entry before interpreting its fields. A reader that cannot interpret the format
+MUST NOT use the entry to authorize a peer.
+
+The V3 schema describes what a signed entry can carry. ANS-1 and ANS-2 determine which names
+and credentials a Registration Authority may admit. The TL MUST check that the event's
+`ansName` agrees with its host and registration version, when present, and that later events
+preserve the registration's ID, RA, host and assigned name. Within one TL, an agent ID
+on a badge or status token MUST identify a single registration. A TL accepting events from
+several RAs MUST reject a different RA's attempt to publish under an assigned ID.
+
+A TL MUST reject an `AGENT_REGISTERED` event whose `ansName` already belongs to a different
+registration ID from the same RA, with one exception. A versionless name can pass to a new ID
+after the log has sealed `AGENT_REVOKED` for the registration that held it
+([ANS-2 §2.3](ans-2-versioned-naming.md#23-coexistence)). The earlier entries are unchanged
+and remain readable under the earlier ID.
+
+Each V3 agent event other than revocation carries the complete current attestation and
+expiry. A badge can therefore identify the authorized certificates even when the latest
+change concerns another aspect of the registration. The TL MUST preserve a registration's
+deprecation when applying a certificate change.
+
+After adopting V3, an RA MUST use it for newly constructed agent events, including events for
+existing registrations. A failed change does not switch the registration to V3.
+For each registration, the RA first publishes events it previously signed in their original order,
+using their original routes, bytes and signatures. An exact retry of an already sealed event returns the original entry.
+Once a registration has a V3 entry the TL MUST reject a new V1 or V2 entry for it. Neither
+adoption nor replay changes earlier leaves, signatures, or receipts.
+
+An event the TL rejects under that rule was never sealed. The RA MUST NOT keep retrying it.
+The RA constructs and signs a V3 event for the same transition and publishes that instead.
+The replay rule is unaffected. It exists so that a retry lands on a leaf the TL already
+sealed, and a rejected event has no leaf.
 
 ## 5. Public verification API
 
@@ -209,10 +248,9 @@ key can no longer sign events the TL will accept. Already-sealed events are unaf
 append-only, and verifiers check the TL's own attestations, receipts, and checkpoints against `/root-keys`,
 never producer keys.
 
-Agent and identity events ride the **same** producer lane (the same producer-key registry and
-signature check) through **separate** ingest routes: `POST /v1/internal/agents/event` and `POST
-/v2/internal/agents/event` for the agent event families and `POST /v1/internal/identities/event`
-for the identity event family. The TL rejects a cross-lane body — an `IDENTITY_*` payload on an
+All agent event formats use the same producer authentication. The agent routes are
+`/v1/internal/agents/event`, `/v2/internal/agents/event`, and `/v3/internal/agents/event`.
+Verified Identity events use `/v1/internal/identities/event` and retain their V2 format. The TL rejects a cross-lane body — an `IDENTITY_*` payload on an
 agent route, or an `AGENT_*` payload on the identity route — with `422 INVALID_EVENT`, so the two
 object types never interleave at ingest.
 

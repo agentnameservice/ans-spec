@@ -1,15 +1,9 @@
 # Agent Name Service (ANS)
 
-My company's payment agent receives an instruction to wire $50,000 to a supplier's
-invoicing agent. The payment agent must decide: does this agent actually belong to
-the supplier, or has someone stood up a convincing fake? And if the site is
-legitimate, has the supplier's code changed since my last transaction?
-
-ANS answers both questions. It anchors every agent's identity to a domain name
-whose ownership has been verified, issues a version-bound certificate that records
-which code is running, and seals every lifecycle event into a Transparency Log
-where entries cannot be altered after the fact. The standard is open and the
-services are federated, but the identity always anchors to a domain name.
+A payment agent receives an instruction from a supplier's invoicing agent. How can it check
+which service it is talking to? ANS ties a registration to a verified domain and publishes
+the certificates authorized for that registration in a Transparency Log. A peer can use that
+signed history and current status to verify the credential presented on a connection.
 
 ## Specifications
 
@@ -19,7 +13,7 @@ The ANS protocol is split across seven layered specifications under [`spec/`](sp
 | --- | --- | --- |
 | ANS-0 | [`spec/ans-0-identity-anchor.md`](spec/ans-0-identity-anchor.md) | The proof-of-control gate, Verified Identities, identity profiles |
 | ANS-1 | [`spec/ans-1-registration.md`](spec/ans-1-registration.md) | Registration aggregate, lifecycle, event set |
-| ANS-2 | [`spec/ans-2-versioned-naming.md`](spec/ans-2-versioned-naming.md) | ANSName URI form, Identity Certificate URI SAN binding, mTLS |
+| ANS-2 | [`spec/ans-2-versioned-naming.md`](spec/ans-2-versioned-naming.md) | Registration names and certificate bindings |
 | ANS-3 | [`spec/ans-3-dns-publication.md`](spec/ans-3-dns-publication.md) | DNS publication, record styles, DANE, anchor-conditional emission |
 | ANS-4 | [`spec/ans-4-transparency.md`](spec/ans-4-transparency.md) | SCITT statements and receipts, Transparency Log, checkpoints and tiles, HCS anchoring |
 | ANS-5 | [`spec/ans-5-integrity-monitoring.md`](spec/ans-5-integrity-monitoring.md) | `VerificationWorker`, integrity reporting |
@@ -57,6 +51,7 @@ The OpenAPI contracts and conformance schemas live under [`api/`](api/):
 - [`api/api-spec-tl-v2.yaml`](api/api-spec-tl-v2.yaml) — Transparency Log API
 - [`api/identity-event-schema-v2.json`](api/identity-event-schema-v2.json) — sealed Verified-Identity event (V2)
 - [`api/tl-response-schema-v2.json`](api/tl-response-schema-v2.json) — Transparency Log entry (V2)
+- [`api/tl-response-schema-v3.json`](api/tl-response-schema-v3.json) — Transparency Log agent entry (V3)
 
 ## Registries
 

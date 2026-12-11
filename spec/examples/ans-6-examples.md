@@ -3,25 +3,19 @@
 Non-normative worked examples for ans-6-agent-authentication. Implementers MAY use these as
 fixtures or cross-checks. Hosts, UUIDs, keys, and hashes are illustrative.
 
-## A.1 `_ans-badge` record and version-change coexistence
+## A.1 Badge locators for two registrations on one host
 
-Steady state — one record:
-
-```text
-_ans-badge.agent.example.com. IN TXT "v=ans-badge1; version=v1.0.0; url=https://transparency-log.example.com/v1/agents/7a4b2e91-83f6-4c12-9d58-bf1e6a3c9d07"
-```
-
-During a version change — two registrations, two records, both ACTIVE:
+An owner keeps an existing versioned registration and registers a second service under a
+versionless name. Both use the same host and have independent badge URLs.
 
 ```text
 _ans-badge.agent.example.com. IN TXT "v=ans-badge1; version=v1.0.0; url=https://transparency-log.example.com/v1/agents/7a4b2e91-83f6-4c12-9d58-bf1e6a3c9d07"
-_ans-badge.agent.example.com. IN TXT "v=ans-badge1; version=v1.0.1; url=https://transparency-log.example.com/v1/agents/019be7f3-5720-77c9-9672-adae3394502f"
+_ans-badge.agent.example.com. IN TXT "v=ans-badge1; url=https://transparency-log.example.com/v1/agents/019be7f3-5720-77c9-9672-adae3394502f"
 ```
 
-A callee authenticating a Method-A caller whose Identity Certificate URI SAN is
-`ans://v1.0.1.agent.example.com` selects the second record by its `version` field and fetches
-only that badge. The badge response shape is the V2 TL envelope shown in
-[ANS-4 example A.2](ans-4-examples.md#a2-tl-badge-response).
+A verifier expecting `ans://agent.example.com` selects the second locator. It verifies the
+badge for `019be7f3-5720-77c9-9672-adae3394502f`, including the signed name and the certificate
+for the relevant role. If that registration is revoked, the first badge cannot take its place.
 
 ## A.2 SCITT receipt structure
 

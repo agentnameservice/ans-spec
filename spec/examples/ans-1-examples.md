@@ -2,25 +2,24 @@
 
 Non-normative worked examples for ans-1-registration. Implementers MAY use these as fixtures or schema cross-checks.
 
-Identifier conventions, by surface (these are distinct identifiers, not aliases):
+Identifier conventions by surface:
 
 - **`agentId`** (RA API, `/v2/ans/agents/{agentId}` and `/v1/agents/{agentId}`): the agent *registration instance* UUID the RA assigns and uses on its management API.
-- **`ansId`** (TL event payload): the agent identifier carried inside the sealed event payload; in the reference implementation it is the same value as `agentId`.
+- **`ansId`** (TL event payload): the same registration ID carried inside the sealed agent event.
 - **`logId`** (TL envelope, UUIDv7): the *Transparency Log entry* identifier the TL assigns when it seals the event.
 
-TL event payloads below follow the **V2 TL response format**: certificates are carried as `identityCerts[]` / `serverCerts[]` arrays of `{fingerprint, type, notAfter}`, and `dnsRecordsProvisioned` is an array of `{name, type, data}` objects.
+TL event payloads below follow the **V3 TL format**: certificates are carried as `identityCerts[]` / `serverCerts[]` arrays of `{fingerprint, type, notAfter}`, and `dnsRecordsProvisioned` is an array of `{name, type, data}` objects.
 
-## A.1 `AGENT_REGISTERED` event (V2 TL format)
+## A.1 `AGENT_REGISTERED` event (V3 TL format)
 
 ```json
 {
   "ansId": "550e8400-e29b-41d4-a716-446655440000",
-  "ansName": "ans://v1.5.0.support.example.com",
+  "ansName": "ans://support.example.com",
   "eventType": "AGENT_REGISTERED",
   "agent": {
     "host": "support.example.com",
-    "name": "Acme Support Agent",
-    "version": "1.5.0"
+    "name": "Acme Support Agent"
   },
   "attestations": {
     "identityCerts": [
@@ -41,12 +40,12 @@ TL event payloads below follow the **V2 TL response format**: certificates are c
       {
         "name": "_ans.support.example.com",
         "type": "TXT",
-        "data": "v=ans1; version=v1.5.0; p=a2a; mode=direct; url=wss://support.example.com/a2a"
+        "data": "v=ans1; p=a2a; mode=direct; url=wss://support.example.com/a2a"
       },
       {
         "name": "_ans-badge.support.example.com",
         "type": "TXT",
-        "data": "v=ans-badge1; version=v1.5.0; url=https://transparency.ra.ansregistry.com/v1/agents/550e8400-e29b-41d4-a716-446655440000"
+        "data": "v=ans-badge1; url=https://transparency.ra.ansregistry.com/v1/agents/550e8400-e29b-41d4-a716-446655440000"
       },
       {
         "name": "_443._tcp.support.example.com",
@@ -67,22 +66,24 @@ TL event payloads below follow the **V2 TL response format**: certificates are c
 }
 ```
 
-The `version=` field in TXT record data carries the `v`-prefixed form (`v1.5.0`), matching the ANSName's
-version segment and ANS-3's record syntax. `agent.version` in the event payload and the registration
-request's `version` field carry the bare semver (`1.5.0`). `dnssecVerified` appears on a provisioned TLSA, SVCB, or
+This registration omits the software version in its ANSName, signed event and both TXT records.
+If it had instead been created with `version: "1.5.0"`, its name would be
+`ans://v1.5.0.support.example.com`, its V3 `agent.version` would be `"1.5.0"` and both
+TXT records would include `version=v1.5.0`.
+
+`dnssecVerified` appears on a provisioned TLSA, SVCB, or
 HTTPS record when the verifying resolver returned the DNSSEC Authenticated-Data bit for that record's query;
 it is absent otherwise, and TXT records never carry it. `metadataHashes` carries the AHP-declared per-endpoint metadata digests keyed by protocol token,
 present only for endpoints that submitted a `metaDataHash`.
 
-## A.2 Registration request — V1 RA format
+## A.2 Versionless registration request
 
-A representative request payload (the AHP submits this to the RA's `POST /v1/agents/register` endpoint; the V2 lane accepts the same fields at `POST /v2/ans/agents`).
+The operator submits this request to `POST /v2/ans/agents`.
 
 ```json
 {
   "agentDisplayName": "Acme Support Agent",
   "agentDescription": "Customer support agent.",
-  "version": "1.5.0",
   "agentHost": "support.example.com",
   "endpoints": [
     {
@@ -99,7 +100,7 @@ A representative request payload (the AHP submits this to the RA's `POST /v1/age
 }
 ```
 
-`version`, `agentHost`, `agentDisplayName`, and at least one endpoint are required. Exactly one of `serverCsrPEM` / `serverCertificatePEM` MUST be present. `identityCsrPEM` is optional — omitting it registers the agent without an Identity Certificate ([ANS-1 §7.2](../ans-1-registration.md#72-registrations-without-an-identity-certificate)).
+`agentHost`, `agentDisplayName`, and at least one endpoint are required. Exactly one of `serverCsrPEM` / `serverCertificatePEM` MUST be present. `identityCsrPEM` is optional — omitting it registers the agent without an Identity Certificate ([ANS-1 §7.2](../ans-1-registration.md#72-registrations-without-an-identity-certificate)).
 
 ## A.3 Revocation request
 
