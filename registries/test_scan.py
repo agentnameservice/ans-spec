@@ -15,6 +15,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import urlsplit
 
 import scan
 
@@ -274,11 +275,12 @@ class MainTest(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_main(self) -> None:
+        failures = {"tl.broken.example": "refused", "tl.hostile.example": "\x1b[2K\rok: forged"}
+
         def fetch(url: str) -> bytes:
-            if url.startswith("https://tl.broken.example"):
-                raise OSError("refused")
-            if url.startswith("https://tl.hostile.example"):
-                raise OSError("\x1b[2K\rok: forged")
+            host = urlsplit(url).hostname
+            if host in failures:
+                raise OSError(failures[host])
             return responses()(url)
 
         broken = "broken/production https://tl.broken.example"
