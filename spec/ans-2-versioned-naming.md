@@ -60,7 +60,9 @@ separate registration with its own ID, authorized credentials, status and signed
 A new registration does not rename, combine or retire any existing one.
 
 Within an RA, all ACTIVE or DEPRECATED registrations on one host MUST belong to the same
-owner account. This applies to both name forms. The RA rejects a new request if a different
+owner account. This applies to both name forms. An activated registration that the TL reports
+as `EXPIRED` still holds its host until it is revoked, because its owner can recover it
+([ANS-1 §7.3](ans-1-registration.md#73-expiry)). The RA rejects a new request if a different
 account already holds the host (`409 AGENT_HOST_TAKEN`). Concurrent requests may be pending,
 but only one account may acquire the host at activation. A pending request reserves its exact
 name without granting its account rights to the rest of the host.
