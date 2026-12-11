@@ -66,6 +66,8 @@ def check(registries: list[dict]) -> list[str]:
         for name, env in entry["environments"].items():
             label = f"{rid}/{name}"
             for role in ("ra", "tl"):
+                if role not in env:
+                    continue
                 origin = env[role].lower()
                 if origin in seen_origins:
                     problems.append(f"{label}: {role} {origin} already listed by {seen_origins[origin]}")
