@@ -227,9 +227,13 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '410':
           description: |
-            Agent is in a terminal state (EXPIRED or REVOKED). Status
-            tokens are not issued for terminal-state agents; stop
-            polling and fall back to the badge for final status.
+            No token is issued while the registration is EXPIRED or REVOKED.
+            A fresh badge distinguishes recoverable expiry from terminal
+            revocation. A subsequent published replacement can restore service.
+          headers:
+            Cache-Control:
+              description: Prevent caching a denial that can end after certificate recovery.
+              schema: { type: string, enum: [no-store] }
           content:
             application/problem+json:
               schema:

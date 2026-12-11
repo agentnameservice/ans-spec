@@ -1,6 +1,6 @@
 # ANS-1 worked examples (registration request, AGENT_REGISTERED event, revocation)
 
-Non-normative worked examples for ans-1-registration. Implementers MAY use these as fixtures or schema cross-checks.
+Non-normative examples for ANS-1.
 
 Identifier conventions by surface:
 
@@ -9,6 +9,10 @@ Identifier conventions by surface:
 - **`logId`** (TL envelope, UUIDv7): the *Transparency Log entry* identifier the TL assigns when it seals the event.
 
 TL event payloads below follow the **V3 TL format**: certificates are carried as `identityCerts[]` / `serverCerts[]` arrays of `{fingerprint, type, notAfter}`, and `dnsRecordsProvisioned` is an array of `{name, type, data}` objects.
+
+The owner imports one certificate for both roles. Its DNS SAN covers `support.example.com`,
+and it has a P-256 signing key, a `digitalSignature` Key Usage and a `serverAuth` EKU.
+It can serve HTTPS and sign Method B proofs. The owner did not request TLS client authentication.
 
 ## A.1 `AGENT_REGISTERED` event (V3 TL format)
 
@@ -24,8 +28,10 @@ TL event payloads below follow the **V3 TL format**: certificates are carried as
   "attestations": {
     "identityCerts": [
       {
-        "fingerprint": "SHA256:22b8a8045734ad3bd8e24c52db8d9aa4dc12907337f790ee70499999021f0eb9",
-        "type": "X509-OV-CLIENT",
+        "fingerprint": "SHA256:d2b71bc02f119a61611b77eadc44c23670917ac4f435fe4e1095d4e5209087ea",
+        "type": "X509-EXTERNAL",
+        "issuerRevocationStatus": "good",
+        "sharedKey": false,
         "notAfter": "2026-10-05T18:00:00Z"
       }
     ],
@@ -76,9 +82,9 @@ HTTPS record when the verifying resolver returned the DNSSEC Authenticated-Data 
 it is absent otherwise, and TXT records never carry it. `metadataHashes` carries the AHP-declared per-endpoint metadata digests keyed by protocol token,
 present only for endpoints that submitted a `metaDataHash`.
 
-## A.2 Versionless registration request
+## A.2 Registration with an imported Identity Certificate
 
-The operator submits this request to `POST /v2/ans/agents`.
+The owner submits the same leaf in the two certificate fields of `POST /v2/ans/agents`. The PEM data is abbreviated.
 
 ```json
 {
@@ -95,12 +101,19 @@ The operator submits this request to `POST /v2/ans/agents`.
       "functions": [{ "id": "lookupOrder", "name": "Lookup Order", "tags": ["order", "support"] }]
     }
   ],
-  "identityCsrPEM": "-----BEGIN CERTIFICATE REQUEST-----\n...truncated...\n-----END CERTIFICATE REQUEST-----",
-  "serverCsrPEM": "-----BEGIN CERTIFICATE REQUEST-----\n...truncated...\n-----END CERTIFICATE REQUEST-----"
+  "identityCertificatePEM": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----",
+  "serverCertificatePEM": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----"
 }
 ```
 
-`agentHost`, `agentDisplayName`, and at least one endpoint are required. Exactly one of `serverCsrPEM` / `serverCertificatePEM` MUST be present. `identityCsrPEM` is optional — omitting it registers the agent without an Identity Certificate ([ANS-1 §7.2](../ans-1-registration.md#72-registrations-without-an-identity-certificate)).
+The request omits `version`, so the registration gets the versionless name
+`ans://support.example.com`.
+
+To withdraw only the caller credential, the owner sends
+`DELETE /v2/ans/agents/550e8400-e29b-41d4-a716-446655440000/certificates/identity/d2b71bc02f119a61611b77eadc44c23670917ac4f435fe4e1095d4e5209087ea`.
+After publication, the new `AGENT_RENEWED` snapshot has `identityCerts: []` and still lists the
+leaf in `serverCerts`. A fresh status token has an empty array at label 6 and retains that server
+fingerprint at label 7. Peers can still verify the service as a callee.
 
 ## A.3 Revocation request
 
@@ -136,10 +149,7 @@ Server Certificate has expired, but the second Server Certificate remains valid 
 Certificate group remains valid beyond it. The Server Certificate group's validity includes
 `2027-01-01T00:00:00Z`; it lapses only when the current instant is later than that boundary.
 
-For a registration created without Identity Certificates, only the Server Certificate group participates,
-giving the same `2027-01-01T00:00:00Z` in this example. This omission applies only to registrations that
-never opted into Identity Certificates; an expired or otherwise unusable required identity group cannot
-be dropped to extend a registration's validity.
+If no Identity Certificate is authorized, only the server group participates. In this example its expiry is `2027-01-01T00:00:00Z`. If an authorized identity group expires, it continues to count until the owner replaces or explicitly retires its bindings.
 
 ## A.5 Renewal while the other certificate group is expired
 
@@ -155,9 +165,14 @@ expiresAt      = 2026-09-01T00:00:00Z
 On `2026-09-13`, its stored RA status remains `ACTIVE`, but the Identity Certificate has expired.
 The AHP completes Server Certificate renewal with a replacement expiring on `2026-12-12T00:00:00Z`.
 
-The renewal succeeds: the RA issues the certificate and the stored registration status stays `ACTIVE`.
-Renewal seals no TL event under [ANS-1 §6.3](../ans-1-registration.md#63-reserved-event-types), so the
-sealed `AGENT_REGISTERED` attestation is unchanged. The TL still reads
-`expiresAt = 2026-09-01T00:00:00Z` and reports `EXPIRED`. The replacement Server Certificate's later
-expiry does not change that sealed value. The expired Identity Certificate remains unusable;
-Server Certificate issuance alone does not restore validity to every required group.
+The RA accepts the renewal and publishes an `AGENT_RENEWED` snapshot. Its server group now includes the
+replacement. The identity group still expires on September 1, so TL readers continue to see `EXPIRED` .
+The owner can authorize a new Identity Certificate or explicitly retire the lapsed identity binding. In
+the latter case the registration can resume serving on the new Server Certificate but has no ANS caller
+credential.
+
+## A.6 Shared domain proof and separate certificate roles
+
+An owner validates `example.com` by DNS-01 on December 1 at 12:00 UTC. With the maximum reuse window, that owner can register `support.example.com` and `api.support.example.com` through the same RA before December 31 at 12:00 UTC. A leaf with `DNS:*.example.com` covers the first host only. The second registration needs a certificate that covers its own host.
+
+After December 31 at 12:00 UTC, the owner may still retire the server binding without a fresh challenge. With no server binding, current evidence reports `EXPIRED`. To recover the same registration, the owner completes a fresh domain challenge and authorizes a replacement server leaf. Once the replacement is published, peers can verify it under the original registration identifier.

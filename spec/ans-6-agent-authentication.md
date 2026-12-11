@@ -72,8 +72,8 @@ Authenticating a peer establishes three independent facts, all bound to one cert
 
 | Proof | Question answered | Provided by |
 | --- | --- | --- |
-| **Identity** | Is this certificate sealed in the Transparency Log for this agent? | Badge (badge tier) or receipt (SCITT tier) |
-| **Liveness** | Is that registration valid *right now* (ACTIVE, not revoked)? | Badge `status` (badge tier) or status token (SCITT tier) |
+| **Identity** | Which registration has the trusted log attested? | Badge (badge tier) or receipt (SCITT tier) |
+| **Liveness** | Is the registration eligible, and does it currently authorize this leaf for this role? | Fresh badge with status and bindings, or signed status token |
 | **Possession** | Does the peer hold the certificate's private key, for *this* connection or request? | TLS handshake (Server Certificate for callees; Identity Certificate under Method A) or DPoP proof (Method B) |
 
 A verifier that checks identity and liveness but not possession accepts anyone replaying public
@@ -91,8 +91,7 @@ The SCITT tier is RECOMMENDED for new implementations: a verifier holding the TL
 (§4.5, fetched once and cached) verifies peers with no DNS lookup and no TL query in the request
 path. The only recurring network dependency is each agent refreshing its **own** status token in
 the background (§4.6). The badge tier remains fully supported and is sufficient where online TL
-queries are acceptable. The tiers compose: a SCITT-tier verifier falls back to the badge tier
-when a peer presents no artifacts (§9).
+queries are acceptable. A deployment using Method A may fall back to the badge tier when its requirements are met (§9).
 
 ### 3.3 Possession-proof methods
 
@@ -102,7 +101,7 @@ when a peer presents no artifacts (§9).
 | Survives TLS-terminating proxies | No — the L7 hop drops the client identity | Yes — the proof rides the HTTP request end to end |
 | Channel binding | Yes — the proof is the channel | No — the channel is server-authenticated HTTPS only |
 | Request binding | No — the handshake authenticates the connection, not individual requests | Yes — each proof binds one HTTP method + URL + content, single-use |
-| Trust anchor for the caller's certificate | Chain to the RA's Private CA ([ANS-2 §3](ans-2-versioned-naming.md#3-the-identity-certificate)) | Status token's `validIdentityCerts` fingerprint set (§7.5) |
+| Trust anchor for the caller's certificate | TLS client trust configured by the callee, plus the current ANS identity binding (§6) | Current identity binding in a verified status token (§7.5) |
 | Callee-side state | None beyond TLS | Replay cache (§7.6) |
 
 In both methods the **callee** is authenticated the same way: TLS server authentication provides
@@ -138,6 +137,7 @@ V2 and V3 badges expose the following fields.
 | Value | Path |
 | --- | --- |
 | Status | `.status` |
+| Registration ID | `.payload.producer.event.ansId` |
 | ANSName | `.payload.producer.event.ansName` |
 | Agent host | `.payload.producer.event.agent.host` |
 | Version in the assigned name, when present | `.payload.producer.event.agent.version` |
@@ -146,10 +146,9 @@ V2 and V3 badges expose the following fields.
 | Event type | `.payload.producer.event.eventType` |
 
 Certificate fingerprints are `SHA256:` followed by the lowercase-hex SHA-256 of the full
-DER-encoded certificate — the same value carried in the Server DANE TLSA record ([ANS-3
-§6.3](ans-3-dns-publication.md#63-family-trust-records)), so one hash computation serves both
-checks. Both certificate fields are arrays; a presented certificate matches when its fingerprint
-equals **any** entry, which absorbs the overlap window during certificate rotation (§8.2).
+DER-encoded leaf certificate. A presented certificate must match an entry for the role in which the peer uses it.
+An empty array authorizes no certificate in that role. Both the current and replacement leaf
+may appear during a rotation (§8.2).
 
 Status values and their connection semantics:
 
@@ -158,7 +157,7 @@ Status values and their connection semantics:
 | `ACTIVE` | Registered and in good standing | Yes |
 | `WARNING` | Certificate expires soon (RA-configured window) | Yes |
 | `DEPRECATED` | The AHP has marked this registration for retirement | Yes, with a migration signal |
-| `EXPIRED` | Certificate has expired (terminal) | No |
+| `EXPIRED` | A required certificate group has lapsed or the last server binding was retired | No. Replacement can restore eligibility |
 | `REVOKED` | Registration explicitly revoked (terminal) | No |
 
 The badge's computed `status` MAY additionally report `UNKNOWN` when the TL cannot compute a
@@ -291,16 +290,15 @@ header carries `1` (alg) = `-7`, `4` (kid) as in §4.3, and `3` (content type) =
 | 7 | `validServerCerts` | array of cert entries |
 | 8 | `metadataHashes` | map: protocol → `SHA256:...` |
 
-Each cert entry is itself an integer-keyed map: `1` = fingerprint — the 32-byte raw SHA-256 as a
-CBOR byte string (decoders SHOULD also accept the `SHA256:<hex>` text form) — and `2` =
-certificate type, drawn from the `CertificateExtended.type` enum of the V2 schema (e.g.
-`X509-OV-CLIENT`, `X509-DV-SERVER`). The type is informational: verification decisions compare
-fingerprints, never types, and consumers SHOULD compare the type case-insensitively (the badge
-JSON enum is uppercase; implementations have emitted lowercase in the CBOR form). The arrays list **every currently-valid certificate**, so both old and new
-fingerprints appear during a rotation overlap — a verifier matches against any entry and never
-needs the refresh-on-mismatch pattern the badge tier uses (§8.2). `metadataHashes` lets a
-verifier hash a fetched Agent Card and detect post-registration tampering
-([ANS-5 §4](ans-5-integrity-monitoring.md#4-verification-checks), schema-integrity row).
+Each certificate entry is a CBOR map. Key 1 is the SHA-256 fingerprint of the full DER leaf,
+encoded as `SHA256:` followed by 64 lowercase hex digits. Verifiers also accept the 32-byte
+CBOR byte string in older tokens. Key 2 is the certificate type (for example, `X509-EXTERNAL`
+for an imported Identity Certificate). The type describes the credential. Authentication
+requires a fingerprint match in the correct role (§5–§7).
+
+A token can list more than one valid certificate during rotation. An empty or absent list
+authorizes none for that role. `metadataHashes` lets a verifier check the integrity of a fetched
+Agent Card ([ANS-5 §4](ans-5-integrity-monitoring.md#4-verification-checks)).
 
 Under the default `ANS_DNSAID` discovery profile the same card digest also appears in DNS: the
 endpoint's SVCB row carries it as `key65401` (DNS-AID `cap-sha256`, `base64url` of the raw 32
@@ -322,15 +320,14 @@ Input: tokenBytes, trusted key set, clock-skew tolerance (≤ 10 minutes)
 5. When cwt-claims iss is present, assert it equals the trusted key's name
    (after the signature, as in §4.3 step 3)
 6. Decode the integer-keyed payload
-7. Assert now ≤ exp + skew
-8. Assert status is not terminal (EXPIRED, REVOKED)
+7. Assert iat ≤ now + skew, iat < exp, and now ≤ exp + skew
+8. Accept only ACTIVE, WARNING or DEPRECATED
 ```
 
-**Terminal states return `410 Gone`, not a token.** The TL refuses to issue status tokens for
-EXPIRED or REVOKED agents; the absence of a fresh token *is* the revocation signal. Verifiers
-MUST treat the inability to obtain a fresh status token as equivalent to revocation, subject to
-the failure policy in §9. A `501` means the deployment has not enabled status tokens; clients
-fall back to the badge tier.
+The TL returns `410 Gone` for an `EXPIRED` or `REVOKED` registration. A verifier MUST reject
+that registration. An expired registration can become eligible again after publication of a
+valid replacement. Registration revocation is permanent. A `501` means status tokens are
+unavailable at that TL. Method A can use the badge tier when its requirements are met.
 
 ### 4.5 Root keys
 
@@ -441,7 +438,7 @@ sequenceDiagram
         Caller->>Callee: ClientHello
         Callee-->>Caller: Server Certificate
         Caller->>Caller: validate chain to trusted CA
-        Caller->>Caller: fingerprint in serverCerts[]? DNS SAN = agent.host?
+        Caller->>Caller: fingerprint in serverCerts[]? DNS SAN covers agent.host?
     end
 
     Caller->>Callee: application data
@@ -460,7 +457,7 @@ sequenceDiagram
    as usual; compute `SHA-256(cert.Raw)` over the presented Server Certificate; require the
    fingerprint to equal some entry of `attestations.serverCerts[]`; require `agent.host` to equal
    the host the caller resolved and dialed, and require the certificate to pass standard
-   [RFC 6125](https://www.rfc-editor.org/rfc/rfc6125) hostname verification against that same
+   [RFC 9525](https://www.rfc-editor.org/rfc/rfc9525) DNS-ID verification against that same
    requested name. The `agent.host` comparison is in addition to, never in place of, the standard
    hostname check: every field the badge carries was chosen by whoever published it, so only the
    dialed name ties verification to the peer the caller meant to reach.
@@ -507,15 +504,15 @@ sequenceDiagram
    the badge tier.
 3. **Verify the receipt** (§4.3 algorithm). Malformed → fall back to badge tier; a *failed*
    Merkle proof or signature → reject (§9).
-4. **Verify the status token** (§4.4 algorithm). Expired → fall back per §9; terminal status →
-   reject.
+4. **Verify the status token** (§4.4). If the evidence is stale, apply §9. Reject a registration
+   with `EXPIRED` or `REVOKED` status.
 5. **Bind to the connection.** The Server Certificate's fingerprint must equal some
    `validServerCerts` entry; the receipt event's `agent.host` must equal the host the caller
    resolved and dialed, and the certificate must pass standard hostname verification against that
    same requested name (§5.1 step 4 — the artifacts alone cannot supply this anchor); the receipt
-   event and status token must name the same agent (full `ansName`, and the agent identifier when
-   both carry one). If the caller expected a specific registration, its name or ID MUST match
-   the verified evidence (§8.1). Optionally compare `metadataHashes` against a fetched Agent Card.
+   and status token must come from the same trusted TL and agree on the registration ID and
+   full ANSName. An independently expected registration must also match. Optionally compare
+   `metadataHashes` against a fetched Agent Card.
 
 ### 5.3 DANE/TLSA (optional, both tiers)
 
@@ -534,94 +531,78 @@ for where DANE sits among the verification channels.
 
 ## 6. Authenticating a caller — Method A: mTLS
 
-The caller presents its Identity Certificate in the TLS handshake per
-[ANS-2 §4](ans-2-versioned-naming.md#4-mtls-with-identity-certificates). The handshake proves
-possession; this section specifies the identity and liveness verification the callee runs before
-processing application data.
+The TLS handshake proves that the caller holds the private key for the client certificate.
+The callee then checks which registration currently authorizes that certificate. Both checks
+MUST succeed before the callee accepts application data as coming from an ANS agent.
 
 ### 6.1 Handshake and identity extraction
 
-1. The TLS layer validates the client certificate chain against the RA Private CA trust anchor.
-   No chain → reject at the TLS layer.
-2. Extract the registered name and host from the validated certificate:
-   - **DNS SAN**: the caller's FQDN, e.g. `caller.example.com`. Exactly one DNS SAN is
-     present and it MUST equal the registered host parsed under ANS-2 §2. The Common Name is
-     optional and, when present, MUST equal that host.
-   - **URI SAN**: the full ANSName, e.g. `ans://v1.0.0.caller.example.com` ([ANS-2
-     §3](ans-2-versioned-naming.md#3-the-identity-certificate)). Exactly one URI SAN is required.
-     No URI SAN → not an ANS Identity Certificate.
-3. Retain the entire ANSName for the badge or SCITT comparison. For example, both
-   `ans://caller.example.com` and `ans://v1.0.0.caller.example.com` yield the registered host
-   `caller.example.com`. They select different registrations.
+Validate the actual TLS client certificate under the callee's client-authentication policy,
+including its chain, validity, key usage and extended key usage. A deployment using SPIFFE
+also verifies its workload identity under the configured trust bundle. Accepting an issuer
+at the RA does not install it as a TLS trust anchor at the callee.
 
-The handshake completes before verification, but the callee MUST NOT process application requests
-until verification finishes. Cache verified results per §6.4.
+Select the caller by registration ID at a trusted TL, using §6.2 or §6.3. A wildcard leaf can
+cover many hosts, and two registrations can authorize the same leaf. The certificate alone
+cannot tell the callee which registration the caller is using. The caller must present its
+selection on the same client-authenticated connection, or the callee must already have an
+expected registration for this peer.
 
-Chain validation carries no revocation signal today: ANS-1 revocation revokes Identity
-Certificates at the issuing private CA ([ANS-1 §7](ans-1-registration.md#7-lifecycle-operations)),
-but the CA publishes no CRL or OCSP endpoint, so a revoked certificate still chains cleanly. The
-TL is the revocation channel — the badge computes `REVOKED` and the status-token endpoint returns
-`410` (§4.4) — which is why the §6.2/§6.3 verification is REQUIRED even after a successful
-handshake. Where a deployment's CA does publish revocation, the TLS layer MAY check it as defense
-in depth.
+For either tier, the authenticated registration's FQDN MUST match a DNS SAN of the actual
+client leaf under the hostname rules in [ANS-2 §3](ans-2-versioned-naming.md#3-the-identity-certificate).
+A Common Name or a SPIFFE URI cannot establish DNS coverage. An ANS URI SAN is optional.
+If present, each ANS URI MUST identify the same full ANSName (including any version prefix, with DNS
+labels compared case-insensitively).
+
+A TLS terminator acting for the callee may perform these checks. The application may rely on
+its result only over a trusted path that binds the authenticated peer to the same request.
+A client-supplied identity header or a copy of a certificate is insufficient.
 
 ### 6.2 Badge tier
 
-1. Query `_ans-badge.{callerFQDN}` TXT. Select the locator for the full ANSName in the URI SAN
-   under §8.1. Apply the trusted-TL check (§4.2) before fetching.
-2. Fetch the badge and validate:
+Use the expected registration ID, FQDN and trusted TL configured for this peer. If using
+`_ans-badge` discovery, use the record for that registration and apply §4.2 before fetching
+its URL. Check that the returned badge identifies the expected registration and FQDN. A
+fresh badge MUST report `ACTIVE`, `WARNING` or `DEPRECATED` and list the SHA-256 fingerprint
+of the actual TLS client leaf in `attestations.identityCerts`. Apply the name check in §6.1.
 
-| Client certificate | Badge field | Requirement |
-| --- | --- | --- |
-| DNS SAN | `.payload.producer.event.agent.host` | Equal |
-| URI SAN | `.payload.producer.event.ansName` | Equal |
-| Fingerprint (`SHA-256(cert.Raw)`) | `.payload.producer.event.attestations.identityCerts[]` | Matches any entry |
-| — | `.status` | `ACTIVE`, `WARNING`, or `DEPRECATED` |
+Without a configured registration, use the SCITT tier (§6.3).
 
 ### 6.3 SCITT tier
 
-The caller sends its receipt and status token in the request headers (§4.6). The callee verifies
-both artifacts locally (§4.3, §4.4) and binds them to the presented certificate:
-
-| Client certificate | Artifact field | Requirement |
-| --- | --- | --- |
-| Fingerprint | Status token `validIdentityCerts` | Matches any entry |
-| DNS SAN | Receipt event `agent.host` | Equal |
-| URI SAN | Receipt event `ansName` / status token `ansName` | Equal |
-| — | Status token `status` | Not terminal |
-| — | Status token `exp` | Not expired |
-
-Either header absent → fall back to the badge tier (§6.2).
+The caller sends its receipt and status token in the request headers on the authenticated TLS
+connection (§4.6). Verify both (§4.3–§4.4). They MUST come from the same trusted TL, agree on
+registration ID and full ANSName, and match any independently expected registration. Verify the
+leaf's DNS coverage against the registration host in the receipt and check that host against
+the ANSName. The actual TLS client leaf's fingerprint MUST appear in `validIdentityCerts` in
+the current status token. An old receipt cannot restore a binding absent from that token.
 
 ### 6.4 Timing and caching
 
-- **First request (slow path)**: handshake completes, then verification runs before any
-  application data is processed.
-- **Subsequent requests (fast path)**: reuse the cached verification for the same certificate.
-- **Background refresh**: refresh cached badges before staleness; under the SCITT tier the
-  caller's own headers deliver fresh artifacts on every request, so the callee simply re-verifies
-  when the presented token changes.
+A connection carries one authenticated registration. Bind any cached decision to the trusted
+TL, registration ID and actual client leaf. Before accepting further work, including on
+long-lived or resumed sessions, the callee MUST still have eligible status evidence and a
+valid leaf. On resumption, require a new client-authenticated handshake if the original
+leaf cannot be established. Do not treat TLS early data as an authenticated ANS request.
+
+Refresh the evidence by its acceptance deadline (§9). If newly verified evidence excludes
+the leaf or the registration is ineligible, stop accepting work under that identity,
+including on existing streams. Expiry of the RA's domain-control proof has no effect on
+runtime verification.
 
 ### 6.5 Authorization placement
 
-ANS verification answers "is this a validly registered agent?", never "may it do this?". The
-recommended order fails fast: mTLS handshake → callee's own authorization check on the extracted
-identity (allowlist, RBAC — application-specific, out of ANS scope) → ANS verification →
-application processing. Where authorization decisions depend on registered properties (status,
-attestations), run them after ANS verification instead.
+Use the verified registration ID and trusted TL as the caller's identity when applying
+application authorization. Holding a private key shared by two registrations allows its
+holder to act for either registration that currently authorizes the leaf.
 
 ### 6.6 Outcomes
 
-| Condition | Result |
-| --- | --- |
-| Certificate does not chain to the Private CA | Reject at TLS layer |
-| URI SAN missing or more than one | Not an ANS Identity Certificate |
-| DNS SAN missing, not exactly one, or ≠ URI SAN host | Not a conformant Identity Certificate |
-| No `_ans-badge` record for the caller's FQDN (badge tier) | NXDOMAIN → reject (§9.1 — revocation removes the record, so determinate absence is adverse); SERVFAIL/timeout → apply failure policy |
-| Badge URL host not a trusted TL | Reject |
-| Status terminal (`EXPIRED` / `REVOKED`) | Reject |
-| Fingerprint matches no identity-cert entry | Reject (badge tier: refresh once first, §8.2) |
-| DNS SAN ≠ `agent.host` or URI SAN ≠ `ansName` | Reject |
+A successful handshake with an unlisted leaf, a badge or token for a different expected
+registration, or an ineligible registration MUST fail ANS authentication. A certificate with
+only the TLS server authentication EKU can qualify for Method B but cannot authenticate a TLS
+client. A DNS-covered SVID can qualify for Method A when it passes both the deployment's
+SPIFFE/TLS checks and the registration binding above.
 
 ## 7. Authenticating a caller — Method B: application-layer proof of possession
 
@@ -644,16 +625,16 @@ unchanged, when a deployment adds one (§7.8).
 | Liveness | Status token in `X-ANS-Status-Token` (§4.4) |
 | Possession | DPoP proof in `DPoP` — what the mTLS handshake used to provide |
 
-All three MUST bind to one Identity Certificate (§7.5). The receipt is REQUIRED by default; a
+The current status token MUST authorize the leaf that signed this request. A receipt proves
+the history of the same registration (§7.5). The receipt is REQUIRED by default; a
 deployment MAY operate in a reduced mode that accepts status token + proof alone, trading away
 the request-time inclusion proof (the status token still names an agent the TL vouches for), and
 MUST document the choice.
 
 ### 7.2 Proof format
 
-The proof is a compact JWS in the `DPoP` request header, wire-conformant to RFC 9449 §4.2 — a
-textbook DPoP verifier validates it via the `jwk` header and ignores the rest. The profile then
-pins what the RFC leaves to deployment policy. The JOSE protected header is **exactly**:
+The `DPoP` header contains a compact JWS as defined by RFC 9449 §4.2. Its protected JOSE
+header MUST contain exactly these four parameters.
 
 | Parameter | Value |
 | --- | --- |
@@ -662,19 +643,9 @@ pins what the RFC leaves to deployment policy. The JOSE protected header is **ex
 | `jwk` | The bare public key: exactly `{kty: "EC", crv: "P-256", x, y}` with full-width (32-byte) base64url coordinates. Required by RFC 9449 §4.2; MUST NOT carry any other member — a private-key `d` fails closed |
 | `x5c` | Exactly one entry: the caller's Identity Certificate, standard-base64 DER (RFC 7515 §4.1.6) |
 
-Verifiers MUST decode the header strictly: any JOSE header parameter beyond these four — a
-smuggled `kid`, `crit`, anything — rejects the proof. The `jwk` and the `x5c[0]` certificate MUST
-present the same public key, compared byte-for-byte on the curve coordinates **before any
-signature work**, so the signature is only ever checked under one key and a swapped `jwk` fails
-closed. `x5c` is limited to one entry because trust comes from the status token, not a chain
-(§7.5): a second entry is never consulted here, and tolerating it would let a chain-walking
-verifier reach a different conclusion over the same bytes.
-
-Two rejections integrators meet first, both by design: an `x5c` carrying the issuing chain
-(certificate tooling emits chains; the proof takes exactly the leaf) and a `jwk` with members a
-library export added (`alg`, `use`, `kid` — the profile takes exactly the four). Rejection
-messages SHOULD name the offending parameter, and the conformance vectors cover both cases
-(§10).
+The P-256 public key in `x5c[0]` MUST equal the `jwk`, including both coordinates.
+The proof carries only the leaf. The current status token identifies which registration
+authorizes it (§7.5).
 
 The payload claims:
 
@@ -683,15 +654,17 @@ The payload claims:
 | `htm` | The HTTP method of the request |
 | `htu` | The normalized target URI (§7.3) |
 | `iat` | Issue time, Unix seconds |
-| `jti` | Unique proof id, ≤ 128 bytes. Signers SHOULD generate ≥ 96 bits of randomness (the reference signer uses 128); verifiers can only enforce presence and the size cap |
+| `jti` | Unique proof ID, at most 128 bytes. Signers SHOULD use at least 96 bits of randomness |
 | `ath` | Only when the request presents an access token: `base64url(SHA-256(token))` (§7.8) |
-| `ans_profile` | OPTIONAL. A positive JSON integer identifying the Method-B profile revision; absence means revision `1`, the only revision this document defines. Verifiers MUST reject malformed values and revisions they do not support (§7.12) |
+| `ans_profile` | Positive JSON integer. Omitted or `1` means the legacy URI-bound profile. Revision `2` must be explicit (§7.12) |
+| `ans_agent_id` | Revision 2 requires the registration's UUID as a JSON string. It must identify the same registration as the signed status token |
+| `ans_status_digest` | Revision 2 requires the unpadded base64url SHA-256 digest of the exact COSE bytes carried in `X-ANS-Status-Token`, after base64 decoding |
 | `ans_content_digest` | REQUIRED. `base64url(SHA-256(content))`, without padding, over the request content defined by RFC 9110 §6.4: after transfer-coding removal, with any content coding still applied. Requests without content carry the digest of the empty octet string (§7.13) |
 
 Verifiers MUST ignore payload claims they do not understand, as required by
 [RFC 7519 §4](https://www.rfc-editor.org/rfc/rfc7519#section-4), while enforcing every claim
 defined by the supported profile revision. Only the header is closed. Verifiers MUST bound the
-proof's size before parsing (the reference profile caps it at 8 KiB).
+proof's size before parsing.
 
 ### 7.3 `htu` normalization
 
@@ -706,102 +679,67 @@ parameters in the query string of a Method-B endpoint.
 
 ### 7.4 Verification procedure
 
-Request-level preflight: reject the request when any of `DPoP`, `Authorization`,
-`X-SCITT-Receipt`, or `X-ANS-Status-Token` appears more than once (RFC 9449 §4.3 requires this
-for `DPoP`; the same reasoning covers the other three, which the decision also reads), and when
-the request's authority is outside the configured trusted set (§7.7).
+The callee MUST verify all of the following before processing the request.
 
-Then, in order, cheapest and least stateful first:
-
-1. Proof size within bound; compact JWS structure splits into three segments.
-2. Strict header decode (§7.2); `typ` and `alg` match; `jwk` present; `x5c` has exactly one
-   entry. Decode the payload; reject a malformed or unsupported `ans_profile` and a missing or
-   malformed `ans_content_digest` (§7.2).
-3. Parse `x5c[0]`; the leaf key MUST be ECDSA P-256; the certificate's validity period MUST
-   contain the current time (§7.5).
-4. `jwk` equals the certificate key, byte-for-byte.
-5. JWS signature verifies under that single key.
-6. `htm` equals the request's HTTP method.
-7. `htu` equals the normalized expected URL (§7.3, authority per §7.7).
-8. Token binding: `ath` ⟺ presented access token, both directions (§7.8).
-9. `iat` within the freshness window: `|now − iat| ≤ skew` (default 120 seconds).
-10. `jti` present and within the size bound.
-11. Verify the status token and (unless the deployment waives it) the receipt; run the binding
-    checks of §7.5.
-12. Verify `ans_content_digest` against the received content, including empty content (§7.13).
-    Enforce content-size limits before hashing; hashing starts only after step 11 succeeds.
-13. **Record the `jti` in the replay cache last** — only after every other check, including the
-    status-token and content bindings, has passed (§7.6).
-
-A proof passing steps 1–10 is cryptographically well-formed but **not yet trusted**: nothing has
-tied its certificate to a live ANS agent. Step 11 is what turns "someone holds this key" into
-"this registered, currently-valid agent holds this key".
+1. Accept exactly one `DPoP` header. Reject duplicate `Authorization`, `X-SCITT-Receipt` or
+   `X-ANS-Status-Token` headers. Enforce the size bounds and protected header in §7.2.
+2. Require the claims for the selected profile revision (§7.12). Verify the JWS signature
+   with the P-256 key common to the JWK and the leaf.
+3. Match `htm` to the request method and `htu` to the normalized external target (§7.3, §7.7).
+   Verify `ans_content_digest` against the whole request content, including empty content
+   (§7.13). Enforce the access-token binding when present (§7.8).
+4. Require `iat` to be within the callee's freshness window in either direction (default
+   120 seconds). Require a nonempty `jti` within the size limit.
+5. Verify the status token, the receipt where required, and the registration and certificate
+   bindings for this revision (§7.5).
+6. Once the other checks succeed, accept the proof only if its `jti` can be consumed exactly
+   once (§7.6). Two concurrent presentations cannot both authorize a request.
 
 ### 7.5 Binding to the ANS identity
 
-The certificate that signed the proof must be the certificate the TL vouches for:
+For either revision, verify the TL's signature, the status and freshness of the token, and
+the proof signature. The SHA-256 fingerprint of the full `x5c[0]` leaf MUST appear in the
+token's `validIdentityCerts`; a server-certificate entry cannot authorize a caller. The leaf
+itself must be within its validity period (`notBefore ≤ now ≤ notAfter`). A receipt, when presented, MUST verify
+under the same trusted TL and identify the same registration and full ANSName as the token. Compare
+any independently expected peer against that verified identity.
 
-1. **Fingerprint.** `SHA-256(x5c[0] DER)` MUST equal some entry of the status token's
-   `validIdentityCerts`.
-2. **Name.** The certificate MUST carry an `ans://` URI SAN ([ANS-2
-   §3](ans-2-versioned-naming.md#3-the-identity-certificate)) whose host equals the status
-   token's `ansName` host (case-insensitive). No URI SAN fails closed. Verifiers MAY require full
-   ANSName equality; the two are equal by construction for conformant issuance, since the RA
-   validates the URI SAN against the registration's ANSName before signing.
-3. **Receipt agreement.** When a receipt is presented, the sealed event in its leaf payload MUST
-   name the same agent as the status token: equal `ansName` — compared case-insensitively over
-   the **full** name, including the version segment when present — and equal agent identifier when both artifacts
-   carry one. A leaf naming no agent at all is invalid.
-4. **Peer pinning (optional).** A callee that only accepts known peers compares the authenticated
-   ANSName host against its configured set.
+**Revision 2.** The signed `ans_agent_id` MUST identify the same UUID as the token's `agentId`.
+Verify `ans_status_digest` against the token presented with this request. Together these
+claims state which registration the caller is using and bind the proof to that particular
+statement of its status. Replacing the evidence with another registration's token must fail
+even if it lists the same leaf. Replacing it with another token for the same registration
+also requires a new proof.
 
-**Certificate validity is checked.** Verifiers MUST reject a proof whose `x5c[0]` validity period
-does not contain the current time (`notBefore ≤ now ≤ notAfter`, allowing the §7.4 step 9 skew
-tolerance). The status token cannot provide this bound: identity-certificate rotation is additive
-([ANS-1 §7](ans-1-registration.md#7-lifecycle-operations)) and a sealed event's fingerprint
-arrays are immutable once the event lands, so nothing ever prunes a rotated-away or expired
-certificate from `validIdentityCerts`. Without this check, a certificate the operator rotated
-away from would stay acceptable past its own `notAfter` — the certificate's dates are the only
-expiry the system carries for it.
+Derive the registered FQDN from the verified ANSName under ANS-2. A DNS SAN of the leaf MUST
+cover that FQDN. When a receipt is supplied, its registered host MUST also agree. Apply
+the ANS URI consistency check in §6.1 if an ANS URI is present. The leaf MUST meet the
+Method B signing-purpose rules in
+[ANS-2 §3](ans-2-versioned-naming.md#3-the-identity-certificate). An admitted P-256 signing
+leaf can establish possession without the TLS `clientAuth` EKU. The TL's signed credential
+binding supplies ANS trust; the relying party does not need to build the issuer's chain or
+query its revocation service to verify the proof.
 
-**Deliberately absent:** CA-chain validation, key usage, and certificate-type checks. The status
-token — signed by the TL, bounded by `exp` — is the trust statement about the certificate's
-*registration*. Chain validation would introduce a second trust root whose revocation semantics
-(CRL/OCSP) run on a different clock than the TL's; this profile keeps one authority for "is this
-certificate currently the agent's identity". Deployments MAY layer additional X.509 policy on
-top, but conformance does not require it. This is a profile decision, not an oversight — though
-note it deviates from [RFC 7515 §4.1.6](https://www.rfc-editor.org/rfc/rfc7515#section-4.1.6),
-which expects full RFC 5280 path validation for `x5c`; §7.9 records the deviation.
+**Revision 1.** A legacy proof requires an Identity Certificate bearing the registration's
+ANS URI SAN. A callee accepting legacy proofs under this specification MUST check the full ANSName
+against the verified token, including any version prefix. The host-only comparison permitted to legacy verifiers
+does not establish which registration signed a proof with a shared credential. Apply the
+selection restrictions in §7.12.
 
-The authenticated result is the status token's `ansName` and `agentId`, the proof certificate's
-fingerprint, and the key's RFC 7638 thumbprint (for §7.8). As everywhere in ANS-6, this is
-authentication only — the callee authorizes separately (§6.5 applies unchanged).
+The authenticated identity is the trusted TL and registration ID, accompanied by the verified
+ANSName and leaf fingerprint. The proof key's RFC 7638 thumbprint is used separately for
+OAuth token binding (§7.8).
 
 ### 7.6 Replay protection
 
-Each proof is single-use. The callee MUST maintain a replay cache with an atomic check-and-store
-operation and:
+A callee MUST enforce single use of each proof across all instances that serve the same
+`htu` authority. After verifying the request, record its `jti` and reject repeats for the
+entire interval in which the proof can be accepted, including clock tolerance. A restart
+or a concurrent request MUST NOT open a second opportunity to use the proof.
 
-- **Retention** of at least `iat + skew + grace` per entry (a small grace, e.g. 5 seconds, keeps
-  a jti stored slightly past the freshness window so no boundary gap opens between the two
-  checks). Over-retention is the safe direction; under-retention reopens a replay.
-- **Bounded storage.** Store a fixed-width digest of the `jti` (RFC 9449 §11.1 sanctions storing
-  "only a hash thereof"), and enforce the `jti` size cap (§7.2), so a cache bounded in entry
-  count is also bounded in bytes.
-- **Fail closed.** A cache at capacity or erroring rejects the request; it never silently admits
-  a possibly-replayed proof.
-- **Record after trust.** The `jti` is committed only after the full §7.4 pipeline, including the
-  status-token binding, succeeds. Recording earlier lets anyone with a self-signed certificate
-  flood the bounded cache and fail-close authentication for every legitimate caller.
-- **Shared scope behind load balancers.** An in-process cache blocks reuse within one replica
-  only; a proof replays cleanly against any other replica. Multi-replica deployments MUST share
-  the replay cache across replicas serving the same `htu` authority. Size it for the in-flight
-  window: `maxEntries ≥ peak RPS × (skew + grace)` — and alarm on occupancy before saturation
-  starts rejecting callers.
-
-The freshness window is deliberately tight (±120 seconds default): RFC 9449 §11.1 recommends a
-narrow `iat` acceptance window, and each halving of the window halves both the replay exposure
-and the cache pressure.
+If the verifier cannot establish that the proof is unused, it MUST reject the request. An
+invalid or unverified proof MUST NOT consume a `jti` that could prevent a valid request
+from succeeding.
 
 ### 7.7 The `htu` authority requirement
 
@@ -834,7 +772,7 @@ requires two checks that deliberately land in different components:
 
 | Check | Who runs it |
 | --- | --- |
-| `ath` equals `base64url(SHA-256(access token))` | The proof verifier (§7.4 step 8), automatically |
+| `ath` equals `base64url(SHA-256(access token))` | The proof verifier (§7.4) |
 | The token's `cnf.jkt` confirmation claim equals the proof key's RFC 7638 thumbprint | **Whoever validates the token** — the token is opaque to the proof layer, and only its validator can read `cnf` |
 
 The `ath` rule is strict in both directions: a proof carrying `ath` without a presented token is
@@ -906,33 +844,30 @@ Method A (or both — the methods are not mutually exclusive on one callee).
 | `ath` without token, token without `ath`, or hash mismatch | Reject |
 | `ans_content_digest` absent, malformed, or mismatched, including a value other than the empty-content digest on a request without content | Reject |
 | `iat` outside window; `jti` missing or oversize | Reject |
-| Missing status token (or missing receipt where required) | Reject — §10.1 makes accepting this non-conformant, and the absence may be an intermediary stripping headers (§9.7) |
-| Status token invalid, expired, or terminal status | Reject (expired: §9.4) |
-| Fingerprint not in `validIdentityCerts`; no/mismatched `ans://` URI SAN; receipt names a different agent | Reject |
+| Missing status token (or missing receipt where required) | Reject — §10 requires this evidence, and the absence may be an intermediary stripping headers (§9.7) |
+| Status token invalid, stale, or registration status ineligible | Reject (expired: §9.4) |
+| Fingerprint absent from `validIdentityCerts`, invalid name or certificate purpose for the selected revision, or disagreement between artifacts | Reject |
+| Revision 2 registration ID or status-token digest missing, malformed or mismatched | Reject |
 | `jti` already seen; replay cache full or erroring | Reject (fail closed) |
 
 ### 7.12 Profile evolution
 
-The closed header set (§7.2) freezes exactly the parameters that steer key selection and
-cryptography — the parameters that should be frozen. It does not freeze the profile: the payload
-is the extension lane. Verifiers MUST ignore payload claims they do not understand (§7.2,
-RFC 7519 §4), so an addition that a verifier may safely ignore can be an OPTIONAL payload claim.
-A new security requirement cannot rely on an older verifier enforcing a claim it ignores.
+An absent `ans_profile` or an explicit `1` identifies revision 1. Revision 2 uses `ans_profile: 2`
+and the two additional signed claims in §7.2. Both revisions use `typ: dpop+jwt` and the same
+request, token, freshness and replay checks. The DPoP revision is independent of the management
+API and the TL event schema.
 
-A change a verifier cannot safely ignore — a new `alg`, a different key-carriage mechanism, a
-tightened check — is a **profile revision**. This document defines revision 1 only:
+The caller and callee MUST select permitted revisions using trusted configuration for the
+peer or an authenticated capability advertisement pinned to that peer. Configuration alone
+is sufficient. A deployment requiring revision 2 MUST reject an absent or lower revision.
+A caller MUST NOT retry under revision 1 because of a missing advertisement, stripped
+evidence, rejection or timeout.
 
-- **The revision is never carried in `typ`.** RFC 9449 pins `typ: dpop+jwt`, and wire-conformance
-  with textbook DPoP is a property this profile keeps. A proof states its revision in the
-  `ans_profile` payload claim (§7.2); absence means revision 1.
-- **Selection is deferred.** A future revision needs a callee advertisement whose integrity
-  callers can verify before selecting that revision. The status token's `metadataHashes` does
-  not provide this mutable selection channel: those hashes are optional at registration, and
-  [ANS-1 §7](ans-1-registration.md#7-lifecycle-operations) defines no operation to update them
-  in place. Changing the sealed metadata requires a separate registration; changing the
-  document alone causes an integrity mismatch. The caller's comparison is also optional (§5.2).
-  A revision 2 specification must define the selection channel and its failure, migration, and
-  downgrade rules before callers can select it.
+Legacy peers may continue to use revision 1 by explicit policy for an existing URI-bound
+credential dedicated to one registration. A URI-independent or shared credential requires
+revision 2. A callee that cannot establish a dedicated legacy binding through its trusted
+policy MUST require revision 2. A peer which implements only revision 1 cannot authenticate
+a revision 2 proof.
 
 ### 7.13 Request-content binding
 
@@ -970,10 +905,8 @@ middlebox produced. Deployments MUST NOT transform request content on Method-B e
 content analogue of §7.3's query-string rule. Changing transfer framing while preserving the
 content octets does not change the digest.
 
-**Verify before acting.** Content hashing starts only after the proof is bound to a live ANS
-identity (§7.4 step 11). The digest may then be computed incrementally as content streams, but
-the callee MUST complete the comparison before committing the `jti` or acting on any of the
-content. Content-size bounding remains the deployment's ordinary concern and precedes hashing.
+Enforce the deployment's content-size limit. The callee may compute the digest as content
+arrives. It MUST finish the comparison before consuming the `jti` or acting on the request.
 
 [RFC 9530](https://www.rfc-editor.org/rfc/rfc9530) `Content-Digest` MAY be emitted alongside
 for diagnostics and generic tooling, but a verifier MUST NOT accept the header in place of the
@@ -1000,9 +933,10 @@ A versionless name can be registered again after its earlier registration is rev
 ([ANS-2 §2.3](ans-2-versioned-naming.md#23-coexistence)). Until the owner removes the old
 locator, a host can publish two records with no `version` field. A verifier expecting that
 name skips a candidate whose badge is `REVOKED` and uses the remaining one. If none remains,
-it rejects. A verifier expecting the earlier registration's ID still rejects. Evidence and
-certificates from the earlier registration do not authenticate the new one, because each
-check binds to a registration ID and that registration's own fingerprints.
+it rejects. A verifier expecting the earlier registration's ID still rejects. Evidence from
+the earlier registration does not authenticate the new one. A certificate authenticates the
+new registration only if that registration authorizes it itself, because each check binds to
+a registration ID and that registration's own fingerprints.
 
 A verifier starting with only a host has no intended registration. It runs the §5.1 checks
 on every published locator and sets aside each candidate that fails one. That includes a badge
@@ -1016,23 +950,26 @@ registration (§5.2), before it can attribute the connection to a particular reg
 answer order, SVCB values and observed release numbers cannot make that choice. Receipts,
 status tokens and certificate sets belong to the registration identified in each artifact.
 
+- Each registration has its own receipt, badge and status token. Several registrations can
+  authorize the same leaf. A verifier MUST match the registration ID in its authenticated
+  evidence and any independently expected identity before attributing a call to a registration.
+- For a caller, use the Method A registration selection (§6) or the Method B signed proof
+  (§7). For a callee, select the intended registration using §5. A DNS version hint and a
+  wildcard certificate can narrow a lookup but cannot prove which registration is serving.
+
 ### 8.2 Certificate rotation
 
-Rotation ([ANS-1 §7](ans-1-registration.md#7-lifecycle-operations)) changes fingerprints without
-changing `agentId`, ANSName, or DNS structure, so a verifier's cached view can go stale the
-moment new certificates deploy:
+The new certificate has a new full-leaf fingerprint even if it reuses the same key. During
+planned rotation both leaves may be authorized. Obtain evidence listing the replacement
+before switching to it. On a mismatch against a cached badge, refresh once before rejecting.
+A TLSA check follows §5.3.
 
-- **SCITT tier**: no gap. The status token's `validIdentityCerts` / `validServerCerts` arrays
-  carry old and new fingerprints through the overlap window; matching any entry suffices.
-- **Badge tier**: on a fingerprint mismatch against a cached badge, force one refresh and
-  re-compare before rejecting — the sealed event after rotation carries the updated arrays. One
-  extra round trip on the first post-rotation connection, no false rejections. Proactive cache
-  refresh shrinks the window further.
-- **DANE**: during Server Certificate rotation both old and new TLSA records exist; §5.3's
-  check-all-records rule covers it.
-
-The audit endpoint (`GET /v1/agents/{agentId}/audit`) provides the full lifecycle history when
-forensics are needed.
+Retiring a binding withdraws that leaf for one role and registration. A verifier MUST use the
+resulting fingerprint set once it observes the change and must not combine entries from old
+and new snapshots. An empty identity set prevents caller authentication. An empty server set
+prevents authenticating the service and makes the registration ineligible until a valid
+replacement is published. Registration revocation withdraws all bindings permanently. The
+acceptance window for evidence already issued is described in §11.1.
 
 ## 9. Failure handling
 
@@ -1057,7 +994,7 @@ fail-open-with-cache applies to an unreachable TL, never to a record that is aff
 | --- | --- | --- |
 | Fail closed | Reject | Secure; reduces availability |
 | Fail open with cache | Accept on a sufficiently fresh cached badge | Requires an explicit staleness threshold |
-| Fail open | Accept unverified | NOT RECOMMENDED |
+| Proceed without ANS authentication | Application policy may admit anonymous traffic | MUST NOT attribute the request to an ANS registration |
 
 **The outage cascades across tiers.** Badges and status tokens come from the same log, so a TL
 outage degrades both tiers at once: §9.4's badge fallback lands on this section's outage rows,
@@ -1071,19 +1008,21 @@ the composed exposure in mind.
 ### 9.3 Receipt unavailable (SCITT tier)
 
 Receipts never expire (§4.3), so a cached receipt remains valid; a `503` from the receipt
-endpoint (checkpoint pending) is retried per `Retry-After`. When no receipt is available at all:
-fall back to the badge tier, or fail closed, per deployment policy.
+endpoint (checkpoint pending) is retried per `Retry-After`. When a required receipt is missing,
+Method A may use a configured badge tier. Method B applies §7.1 and rejects missing required evidence.
 
 ### 9.4 Status token unavailable or expired (SCITT tier)
 
 | Policy | Behavior | Trade-off |
 | --- | --- | --- |
-| Fall back to badge | Live TL status check | Reintroduces the online query |
+| Fall back to badge where the selected method permits it | Live TL status check | Reintroduces the online query |
 | Grace window | Accept a recently-expired token within a bounded grace (e.g. ≤ 1× TTL) | Extends the revocation-latency bound by the grace |
 | Fail closed | Reject | Secure; reduces availability |
 
-A `410 Gone` from the status-token endpoint is not a failure — it is the terminal-state signal
-and MUST reject (§4.4). A `501` means the TL has no status tokens; use the badge tier.
+A `410 Gone` from the status-token endpoint reports current ineligibility. A verifier MUST NOT
+cache it as permanent revocation. It may request fresh evidence after recovery. Reject it
+for this request (§4.4). A `501` means the TL has no status tokens. Only Method A can use the
+badge tier, under the conditions in §6.2.
 
 ### 9.5 Unknown signing key (SCITT tier)
 
@@ -1095,18 +1034,9 @@ the TL's signing key has a configuration problem, not an evidence problem.
 
 ### 9.6 Replay cache unavailable or saturated (Method B)
 
-The replay cache is the one stateful dependency in the §7.4 pipeline, and §7.6 requires it to
-fail closed: a cache that is down, erroring, or at capacity rejects requests rather than admitting
-a possibly-replayed proof. There is no weaker tier to fall back to — skipping the `jti` check
-reopens the replay exposure that single-use proofs exist to close. Operationally:
-
-- **Bound the wait.** A shared cache MUST be consulted with a deadline; a timeout is a rejection,
-  never a skip.
-- **Alarm before saturation.** A saturated cache is an authentication outage for every caller
-  (§11.6), not a degradation — monitor occupancy against the §7.6 sizing
-  (`maxEntries ≥ peak RPS × (skew + grace)`).
-- **Shrink the window before growing the cache.** Halving the `iat` freshness window halves the
-  cache pressure at the same traffic (§7.6).
+If the callee cannot enforce single use within the request deadline, it MUST reject the
+request. A failure to check replay cannot be repaired by accepting a fresh token or badge:
+both artifacts are public and can accompany two presentations of the same proof.
 
 ### 9.7 Recommended fallback order
 
@@ -1117,10 +1047,10 @@ reopens the replay exposure that single-use proofs exist to close. Operationally
 4. **Fail closed.**
 
 Fallbacks apply to *missing or stale* evidence. Evidence that is present and **fails** — a bad
-Merkle proof, a forged signature, a fingerprint mismatch, a terminal status — is a rejection, not
+Merkle proof, a forged signature, a fingerprint mismatch, an ineligible status — is a rejection, not
 a trigger to try a weaker tier. Absence is not always innocent either: where the topology lets an
 intermediary remove headers — Method B's operating premise — a missing SCITT artifact on a `DPoP`
-request is a rejection (§7.11, §10.1), not a fallback trigger. §9.5's reasoning applies: that is
+request is a rejection (§7.11, §10), not a fallback trigger. §9.5's reasoning applies: that is
 a configuration or tampering problem, not an evidence problem.
 
 ## 10. Conformance
@@ -1128,15 +1058,14 @@ a configuration or tampering problem, not an evidence problem.
 A conformant ANS-6 verifier (callee side):
 
 1. Implements at least one caller-authentication method (§6 or §7) and documents which; when
-   implementing Method B, implements the full §7.4 order, the §7.5 binding, the §7.6 replay
+   implementing Method B, enforces the §7.4 request checks, the §7.5 binding, the §7.6 replay
    rules, and the §7.7 authority requirement, failing closed throughout. Method B is conformant
-   only with its SCITT binding: a callee that accepts DPoP proofs without verifying a status
-   token against the proof certificate (§7.5) is non-conformant — that is not a degraded mode.
+   only with its SCITT binding. The status-token and credential checks apply in every mode.
 2. Implements callee-side artifact verification per §4: receipt (JCS + RFC 9162 walk + TL
-   signature), status token (signature, `exp`, terminal-status handling), root-key handling with
+   signature), status token (signature, time window and eligible status), root-key handling with
    `kid` cross-reference.
 3. Under the badge tier, enforces the trusted-TL allowlist (§4.2) before every badge fetch and
-   the §6.2 checks for the selected registration.
+   the registration, name, role and fingerprint checks in §6.2.
 4. Treats every procedure's result as authentication only, applying authorization separately.
 
 A conformant ANS-6 caller:
@@ -1155,7 +1084,13 @@ suite MUST include the §7.2 negative cases — a library-added `kid`, a multi-e
 
 - An unknown payload claim is ignored; an otherwise-valid proof still verifies.
 - An absent `ans_profile` and an explicit `ans_profile: 1` both select revision 1; malformed
-  values and unsupported revisions reject.
+  values and unsupported revisions reject. A peer requiring revision 2 rejects both legacy forms.
+- Revision 2 accepts an otherwise eligible imported leaf with DNS coverage and no ANS URI.
+  A missing registration ID, substituted status token, wrong-host or CN-only leaf, conflicting
+  ANS URI, or replay fails. This includes substitution when two registrations share a leaf.
+- With mTLS, a TLS client leaf covering both registered hosts authenticates only for the
+  selected registration that lists it. An untrusted issuer, a server-only EKU, or stale
+  evidence on a resumed connection fails.
 - A missing, malformed, or mismatched `ans_content_digest` rejects, including content added to
   an empty request or removed from a request with content.
 - The empty-content digest verifies for an empty request; changing transfer framing alone
@@ -1165,15 +1100,20 @@ suite MUST include the §7.2 negative cases — a library-added `kid`, a multi-e
 
 ### 11.1 Revocation latency
 
-Revocation is bounded, not instantaneous, and the bounds compose. On the SCITT tier the worst
-case is status-token TTL + clock skew + grace: one hour by default
-([ANS-4 §5.2](ans-4-transparency.md#52-receipts-status-tokens-checkpoints)), plus the §4.4 step 7
-skew allowance (up to 10 minutes), plus §9.4's grace window (up to 1× TTL) — 2 hours 10 minutes
-at the defaults. On the badge tier the bound is the badge cache TTL plus the §9.2 staleness
-threshold, both deployment configuration rather than spec-bounded: a deployment MUST document the
-values it runs, and SHOULD bound §6.4's verified-result reuse by the status-token TTL so "cached
-for the life of the process" is unreachable. High-assurance deployments shorten the token TTL,
-decline the §9.4 grace, or supplement critical transitions with live badge checks.
+A binding retirement or registration revocation is visible once the change is published.
+Tokens and cached badges obtained earlier can still be accepted within their existing
+windows. For a token, the remaining window lasts until its expiry plus the configured clock
+tolerance and any explicit §9.4 grace. For a badge, the limit is its permitted cache age,
+including any outage allowance (§9.2). Repeated presentation, connection reuse and TLS
+resumption MUST NOT restart those windows. Verifiers MUST document finite limits for both
+forms of evidence. They MUST stop authenticating with an expired leaf even when the evidence
+remains within its acceptance window. An application session created with either method
+must renew the evidence by that deadline or stop treating the session as ANS-authenticated.
+
+The management proof that established domain control has a separate lifetime. Its expiry
+does not withdraw an existing binding, shorten the status token or require a runtime
+challenge. Recovery from `EXPIRED` requires fresh evidence of an eligible registration.
+Historical receipts continue to verify after either recovery or revocation.
 
 ### 11.2 Receipts prove history, not liveness
 
@@ -1199,8 +1139,8 @@ defined there, not here.
 
 Without DNSSEC the `_ans-badge` lookup is spoofable. The trusted-TL allowlist (§4.2) caps the
 damage — an attacker can point the verifier at a *trusted* TL's badge for a different agent, but
-the comparisons then fail: on the caller-verification path every field anchors to the validated
-client certificate (§6.2), and on the callee path `agent.host` anchors to the name the caller
+the comparisons then fail: on the caller-verification path the expected registration and the actual
+TLS client leaf both have to match (§6.2), and on the callee path `agent.host` anchors to the name the caller
 dialed (§5.1 step 4), which the attacker's badge cannot rename. What the attacker cannot do is
 redirect to a forging TL. The SCITT tier removes the DNS dependency from the request path
 entirely.
@@ -1238,7 +1178,7 @@ exactly this reason.
 Duplicate security headers let two hops act on different bytes of the same request; §4.6 rejects
 them. Open-ended JOSE headers let a proof carry instructions that a second verifier interprets
 differently (`kid` steering key selection, `crit` demanding extensions, a multi-entry `x5c`
-inviting a chain walk); §7.2's closed header set rejects them all before any cryptography runs.
+inviting a chain walk). Section 7.2 requires the verifier to reject each of these forms.
 The strictness is deliberately confined to the header — the payload stays open, and §7.12 is the
 evolution path, so closing the header does not close the profile.
 
@@ -1283,7 +1223,7 @@ line, a complete Method-B request/response exchange) live at
 ## 12. References
 
 - ANS-1 [`ans-1-registration.md`](ans-1-registration.md): registration aggregate, lifecycle, rotation.
-- ANS-2 [`ans-2-versioned-naming.md`](ans-2-versioned-naming.md): ANSName, Identity Certificate URI SAN, mTLS handshake shapes.
+- ANS-2 [`ans-2-versioned-naming.md`](ans-2-versioned-naming.md): ANSName, Identity Certificate admission, mTLS certificate roles.
 - ANS-3 [`ans-3-dns-publication.md`](ans-3-dns-publication.md): `_ans-badge` and TLSA family trust records.
 - ANS-4 [`ans-4-transparency.md`](ans-4-transparency.md): TL public API, receipts, key distribution, checkpoint anchoring.
 - ANS-5 [`ans-5-integrity-monitoring.md`](ans-5-integrity-monitoring.md): out-of-band verification checks and channels.

@@ -65,8 +65,8 @@ releases, credential changes and publication under a newer event schema. Monitor
 | --- | --- | --- | --- |
 | **TL presence** | Query the ANS-4 TL for the registration's most recent sealed event | Inclusion proof verifies against the TL's Signed Tree Head | Always |
 | **DNS pointer** | Authoritative DNS query for the records emitted per ANS-3, with DNSSEC validation when the zone is signed | Records exist, content matches TL-sealed expected values, and DNSSEC validates (when signed) | Always (against the record set the registration's discovery profiles emit, [ANS-3 §6](ans-3-dns-publication.md#6-discovery-profiles)) |
-| **Server Certificate match** | TLS handshake to the operational endpoint, extract certificate fingerprint | Fingerprint matches the value sealed in the TL | When the anchor profile ties to TLS (FQDN; `did:web` resolved domain) |
-| **Identity Certificate match** | Verify identity certificate fingerprint against TL-sealed value (see §4 note below) | Fingerprint matches | When the registration has an Identity Certificate |
+| **Server Certificate match** | TLS handshake to the operational endpoint, extract certificate fingerprint | The presented leaf matches a currently authorized server fingerprint | When the anchor profile ties to TLS (FQDN; `did:web` resolved domain) |
+| **Identity Certificate match** | Verify identity certificate fingerprint against TL-sealed value (see §4 note below) | Fingerprint matches | When an Identity Certificate is available for verification |
 | **Schema integrity** | Fetch each endpoint's `metaDataUrl`, hash the document | Hash matches the protocol-keyed entry in the TL `attestations.metadataHashes` map (e.g. `metadataHashes["A2A"]`) | Only when per-endpoint `metaDataHash` values were submitted at registration |
 | **Principal binding (ENS_ENSIP25)** | Resolve ENS name; verify `agent-registration[<registry>][<tokenId>]` text record; verify ERC-8004 registration file lists the ENS name | Both directions agree | Only when `principalBinding.type` is `ENS_ENSIP25` |
 | **Principal binding (ENS_ENSIP26)** | Resolve the ENS name from the agent's principal binding; verify its `agent-endpoint[ans]` text record (ENSIP-26) names the linked registration in URI form (`ans://…`) | Record matches the ANSName of the linked ACTIVE registration | Only when `principalBinding.type` is `ENS_ENSIP26` |
@@ -85,12 +85,10 @@ A record for another registration in the same DNS answer cannot satisfy this che
 
 The verification record records which checks fired; downstream consumers react per their own policy.
 
-**Identity certificate verification note.** The identity certificate is typically a client certificate
-not presented during a standard TLS handshake to the operational endpoint. Runtime re-verification of
-the identity certificate fingerprint requires a dedicated identity presentation protocol not currently
-defined in ANS. Implementations SHOULD record the identity certificate type as evidence; fingerprint
-re-verification is deferred to a future ANS extension. This check does not contribute to conformance
-level determination until such an extension is published.
+A TLS connection to an agent endpoint normally exposes only the Server Certificate.
+When the monitor has no presentation of an Identity Certificate, it omits the live identity
+fingerprint check. A server leaf authorized in both roles can be observed as a server
+without establishing that it was used for caller authentication.
 
 ### 4.1 Check severity
 
@@ -143,7 +141,10 @@ A verifier checks an agent through independent steps, each using a different tru
 
 **TLSA parameters.** The RA specifies `TLSA 3 0 1 [sha256_hash]`: DANE-EE (usage 3), full Server Certificate (selector 0), SHA-256 (matching type 1). Selector 0 produces the same hash as the badge fingerprint in the TL, so a single SHA-256 computation of the Server Certificate serves both DANE and badge verification.
 
-**DNSSEC prerequisite for step 2.** DANE requires DNSSEC. Per RFC 6698 §4, a TLSA RRset whose DNSSEC validation state is not "secure" MUST be treated as unusable, and the client falls back to standard PKIX certificate validation. Without DNSSEC in the agent's zone, a client cannot verify the TLSA record, so the DANE and TL verification channels are unavailable to that client. The RA SHOULD verify
+**DNSSEC prerequisite for step 2.** DANE requires DNSSEC. Per RFC 6698 §4, a TLSA RRset whose DNSSEC
+validation state is not "secure" MUST be treated as unusable, and the client falls back to standard PKIX
+certificate validation. Without DNSSEC in the agent's zone, a client cannot verify the TLSA record, so the
+DANE and TL verification channels are unavailable to that client. The RA SHOULD verify
 DNSSEC status before provisioning TLSA records.
 
 
@@ -201,7 +202,10 @@ When a verifier accepts a soft-stale ANS-0 claim, the resulting verification rec
 
 ### 10.2 Evidence-pointer integrity
 
-The evidence bundle the AIM links to is itself subject to tampering. A finding that survives RA re-verification does not require the operator to re-fetch the evidence bundle, because the RA's independent re-check is the binding step. Verifiers consuming `INTEGRITY_WARNING` events and seeking to inspect evidence SHOULD verify the evidence bundle's signature against the AIM's published key before
+The evidence bundle the AIM links to is itself subject to tampering. A finding that survives RA
+re-verification does not require the operator to re-fetch the evidence bundle, because the RA's
+independent re-check is the binding step. Verifiers consuming `INTEGRITY_WARNING` events and seeking to
+inspect evidence SHOULD verify the evidence bundle's signature against the AIM's published key before
 relying on its contents.
 
 ## Appendix A: Worked examples

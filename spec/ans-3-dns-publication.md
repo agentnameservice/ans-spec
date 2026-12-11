@@ -88,7 +88,7 @@ continue to follow the A, AAAA, or CNAME.
 | Discovery (SVCB) | `{agentHost}` | SVCB | `ANS_DNSAID` (default) | One per endpoint: DNS-AID SvcParams ([ans-dnsaid](discovery-profiles/ans-dnsaid.md)) | Yes (No in the `ANS_TXT` union, §6.4) |
 | Connection hint (HTTPS RR) | `{agentHost}` | HTTPS | `ANS_TXT` | `1 . alpn=h2` service binding | No (CNAME at apex precludes it) |
 | Badge | `_ans-badge.{agentHost}` | TXT | family (every profile) | TL badge URL for verification (§6.3) | Yes |
-| Server DANE | `_{port}._tcp.{agentHost}` | TLSA | family (every profile) | Server Certificate fingerprint (`3 0 1`, selector 0); one per distinct TLS endpoint port (§6.3) | No (verify-side enforces a match when DNSSEC-validated) |
+| Server DANE | `_{port}._tcp.{agentHost}` | TLSA | family (every profile) | Server Certificate fingerprint (`3 0 1`, selector 0); values for the server leaves at each distinct TLS endpoint port (§6.3) | No (verify-side enforces a match when DNSSEC-validated) |
 
 Registrations on one host share DNS record sets. On revocation, the RA identifies which record
 values the owner can remove. The `dnsRecordsToRemove` list in the revocation response MUST
@@ -139,7 +139,7 @@ above).
 | Actor | Initial registration tasks | Ongoing lifecycle tasks | Deregistration tasks |
 | --- | --- | --- | --- |
 | **AHP** | Owns domain, obtains DNS write credential, manages A/AAAA records. Provisions ANS records using content the RA generates | Autonomous DNS updates, monitors renewals, submits config changes | Submits deregistration request, revokes RA access |
-| **RA** | Generates ACME challenge, verifies record, generates permanent record content | Validates domain control for applicable registration operations and supplies updated record content | Identifies record values that can be removed |
+| **RA** | Checks account-scoped domain proof under ANS-1 and provides the DNS records to publish | Checks proof when accepting an update and supplies changed DNS values | Identifies record values that can be removed |
 | **DNS provider** | Hosts authorization endpoint, processes AHP's API requests to provision ANS records | Processes AHP's modification requests | Processes deletion requests from the AHP |
 
 A CNAME at the agent's FQDN blocks apex-level HTTPS and SVCB records (RFC 1034 §3.6.2) but does not
@@ -207,13 +207,19 @@ profile registered alone still produces them:
   both cases. Existing registrations retain their published locators.
 - **Server DANE TLSA** — `_{port}._tcp.{agentHost}` TLSA, value `3 0 1 {fingerprint}` (DANE-EE,
   full-certificate selector 0, SHA-256 — the fingerprint is SHA-256 over the full DER Server
-  Certificate, matching the badge fingerprint in the TL). One record per **distinct TLS endpoint
-  port** (ports sorted ascending; plaintext `http` endpoints skipped; an empty port set falls back
+  Certificate, matching the badge fingerprint in the TL). Publish values for the server leaves
+  offered on each **distinct TLS endpoint port** (ports sorted ascending; plaintext `http` endpoints skipped; an empty port set falls back
   to `443`), so a DANE client connecting to a non-443 endpoint finds a record at `_{its-port}._tcp`.
   Emitted only when the registration has a server certificate. **`Required=false`**: a TLSA is only
   meaningful in a DNSSEC-signed zone, a runtime property the record set cannot know; the verify layer
   requires a present, DNSSEC-validated RRset to include a matching value
   (§4).
+
+During an overlap, the owner can publish both server fingerprints at an affected port.
+When a binding is retired, remove its TLSA value once no other live registration uses it at
+that port. Retiring an identity binding alone changes no TLSA value. DNS changes can take
+time to propagate. A matching DNS value cannot authorize a certificate absent from current
+ANS evidence for the selected registration.
 
 ### 6.4 Composition: ordering, dedup, and the required-flag transition
 
@@ -326,7 +332,7 @@ A conformant ANS-3 implementation:
    default.
 3. Runs the activation validations (§4) before transitioning a registration from `PENDING_DNS` to
    `ACTIVE`.
-4. Emits the family trust records (§6.3): the `_ans-badge` TXT (`Required`) and one Server DANE TLSA
+4. Emits the family trust records (§6.3): the `_ans-badge` TXT (`Required`) and Server DANE TLSA values
    per distinct TLS endpoint port (`Required=false`), deduped to a single instance across sibling
    profiles.
 5. For `ANS_DNSAID`, emits one SVCB row per endpoint at the FQDN with the DNS-AID SvcParams in the

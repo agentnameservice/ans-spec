@@ -2,8 +2,8 @@
 
 Status: DRAFT v1.0
 Spec: ANS-0 (Identity)
-Version: 0.2.0
-Date: 2026-06-23
+Version: 0.3.0
+Date: 2026-12-10
 Audience: implementers building an ANS-conformant Registration Authority, Transparency Log, Integrity Monitor, or verifier
 
 ## 1. Scope
@@ -66,17 +66,10 @@ Transparency Log; verifiers consume what ANS produces (identities, certificates,
 make their own trust decisions. ANS records what can be cryptographically verified; it does not
 classify identities by risk, stakes, or purpose.
 
-The change from earlier drafts of this document is foundational. ANS-0 v0.1.0 modelled identity
-as resolution: an `AnchorResolver` fetched whatever key an identifier published and produced an
-`IdentityClaim`. That is unsafe for any identifier whose key is *published* rather than *proven*
-— resolving `did:web:google.com` returns Google's real key and says nothing about who is
-registering. v0.2.0 replaces resolution-as-identity with **proof-of-control-as-identity**: the
-authoritative key is still resolved, but resolution is only an internal step of a control proof,
-and nothing is sealed until the registrant demonstrates possession of that key bound to this
-operation. The resolver interface and the `IdentityClaim` type of v0.1.0 are retired; the
-"FQDN-implicit" treatment is **narrowed, not removed** — it now applies only to an agent's FQDN
-primary anchor, never to Verified Identities (§9). §9 and §11 describe what replaces
-resolution-as-identity.
+For a Verified Identity, resolving an identifier provides a candidate public key. The
+registrant must demonstrate control of that key for the operation before the RA seals it.
+For a domain-hosted agent, the owner proves control of the domain and may authorize an
+identity credential held by another party under ANS-1 and ANS-2.
 
 ## 2. Terminology
 
@@ -108,9 +101,7 @@ resolution-as-identity.
 
 ## 3. The proof-of-control gate
 
-The gate is the one mechanism every identity passes. FQDN's existing ANS-1 flow (ACME + a
-self-signed CSR) is its archetype; ANS-0 generalizes *exactly* that, per kind. The proof binds
-the **identity object**, never an agent; links carry no proof (§6).
+A registration proves an owner's control of its FQDN. A Verified Identity proves control of the key or keys named by its profile. Linking a Verified Identity to an agent introduces no further proof (§6).
 
 ### 3.1 The two axes
 
@@ -118,16 +109,14 @@ Every identity seals only after **both** applicable axes pass:
 
 | Axis | Question | FQDN primary (the what) | Verified Identity (the who) |
 | --- | --- | --- | --- |
-| **Identifier control** | "Can you act as the controller of this identifier?" | ACME DNS-01 (`_acme-challenge` TXT) | A *location challenge* — only for kinds with a writable location. No kind in this version's Verified-Identity set has one (§9, profiles). |
-| **Key control** | "Do you hold the key you will sign as?" | CSR self-signature, bound to the FQDN by the issued certificate | A *challenge-bound signature* over the canonical proof input (§3.2). |
+| **Identifier control** | "Can you act as the controller of this identifier?" | Account-scoped DNS-01 or HTTP-01 proof (ANS-1 §4.2.1) | A *location challenge* — only for kinds with a writable location. No kind in this version's Verified-Identity set has one (§9, profiles). |
+| **Key control** | "Do you hold the key you will sign as?" | CSR signature for requested issuance. For an owner-supplied leaf the key holder proves possession at runtime (ANS-6) | A *challenge-bound signature* over the canonical proof input (§3.2). |
 
-A profile names which axes apply. The FQDN primary applies both on the ANS-1 registration path.
+A profile names which axes apply. Certificate enrollment and runtime proof for an FQDN registration follow ANS-1 and ANS-6.
 Today's Verified-Identity profiles (`did:web`, `did:key`, `lei`, `ens`) are **key-control only**:
 control of a DID *is* possession of its listed keys per DID Core, an LEI is proven by a vLEI
 credential chain plus a possession signature, and an ENS name by a signature from its resolved
-owner account. A location challenge is introduced only when a kind
-arrives that has a writable location and needs one — the seam exists (§3.3) but no interface
-ships before a second real implementer does.
+owner account. A location challenge is needed only for a kind whose profile requires it (§3.3).
 
 ### 3.2 Key control — a challenge-bound proof of key possession
 
@@ -175,8 +164,7 @@ bound to **this object and operation** (anti-replay, anti-cross-use).
 the `did:key` string, or established by an ACDC credential chain for `lei`. A key handed over in
 the request body would only prove "the registrant holds the key they sent," which says nothing
 about the identifier. The `kid` is a *selector* into the resolved key set; the signature is
-always checked against the resolved key. (FQDN is the apparent exception that proves the rule:
-its key arrives in a CSR but is trusted only after ACME binds it to the domain.) The `kid` lives
+always checked against the resolved key. The `kid` lives
 in the JWS protected header as a pragmatic choice (JWS is the envelope the DID/JOSE ecosystem
 emits; it keeps `alg`+`kid`+payload+signature one self-describing unit); a wrong selector
 fails closed against the wrong resolved key and can never redirect to another identifier's key,
@@ -201,7 +189,7 @@ identity row. No dead-end state, no separate re-challenge route.
 
 Only kinds with a *writable location* need the interactive identifier-control round-trip. Exactly
 one identity in this version has one: the **FQDN primary**, whose location challenge is the
-existing ACME DNS-01 flow on the agent-registration path (the [fqdn profile](identity-profiles/fqdn.md)).
+domain validation on the agent-registration path (the [fqdn profile](identity-profiles/fqdn.md)).
 
 A `did:web` identity carries **no** location axis: control of a DID *is* possession of its listed
 keys, and a who-identity's `did.json` legitimately lives wherever the operator's identity lives
@@ -211,15 +199,9 @@ location check would be ANS requiring more than the DID method itself defines as
 v0.1.0 `.well-known/ans-did-web-challenge.txt` flow is therefore **removed**, along with the
 rev-3 host-match rule — see the did:web profile.)
 
-Consequence for implementations: a `LocationChallenger` interface would have exactly one
-implementer today (ACME, already in the FQDN lifecycle), so the interface is **not introduced**.
-The location axis is a concept here; it becomes a seam when a second real implementer arrives.
-
 ### 3.4 Seal the proof, not the claim
 
-The RA MUST NOT emit an attestation naming an identifier until key control (and, for the FQDN
-primary, identifier control) has returned clean. The sealed attestation records *that control was
-proven, of which keys, by what method, when* — self-verifyingly for the public-key schemes (§8).
+The RA MUST establish control under the applicable profile before sealing the identifier. A Verified Identity attestation records the proven keys, method and time (§8). An agent attestation records the FQDN and certificates authorized under ANS-1. Importing a certificate makes no claim that the submitting owner holds its private key.
 "Resolution" survives only as an *internal step* of key control for fetch-based kinds (`did:web`
 fetches the document to check signatures against, then discards it). Keys are sealed in the
 identity's events, never persisted as live row state (§4, key transience).
@@ -557,8 +539,7 @@ served `signingInput` ([ENS profile §4](identity-profiles/ens.md#4-seal-tier--r
 ## 9. The who, the what, and the FQDN primary anchor
 
 An agent registration (ANS-1) is anchored to exactly **one mandatory FQDN primary anchor**, the
-agent's `agentHost`, proven at registration by the [fqdn profile](identity-profiles/fqdn.md)'s
-two-axis gate (ACME identifier control + CSR key control). That FQDN is the **what** — it is not a
+agent's `agentHost`, covered by the authenticated owner's domain proof under the [fqdn profile](identity-profiles/fqdn.md). That FQDN is the **what** — it is not a
 Verified Identity, is not addressable through the identity API, and is managed only through the
 registration lifecycle. FQDN-primacy is a **policy** (`a registration's primary anchor MUST be
 fqdn`), not a structural limit; the gate and the identity object are kind-agnostic, so the day
@@ -591,7 +572,7 @@ enums it feeds (§10.3).
 
 | Kind | Profile | Requirement | Axes | Seal tier | Status |
 | --- | --- | --- | --- | --- | --- |
-| `fqdn` (agent primary) | [fqdn](identity-profiles/fqdn.md) | Required | identifier (ACME) + key (CSR) | n/a (cert-bound) | Active |
+| `fqdn` (agent primary) | [fqdn](identity-profiles/fqdn.md) | Required | owner domain control (ANS-1), credential possession at use (ANS-6) | n/a (cert-bound) | Active |
 | `did:web` | [did-web](identity-profiles/did-web.md) | Optional | key only (multi-key) | verbatim verification method | Active |
 | `did:key` | [did-key](identity-profiles/did-key.md) | Optional | key only | verbatim verification method (derived Multikey) | Active |
 | `lei` | [lei](identity-profiles/lei.md) | Optional | key only (vLEI-validated) | thumbprint-only (AID + key thumbprint) | Postponed |
@@ -684,8 +665,8 @@ exactly as specified.
 Every ANS-0 conformant RA:
 
 1. Proves the agent's FQDN primary anchor through the proof-of-control gate (§3) — sealing the
-   primary anchor only on proven control (the two-axis ACME + CSR form of the
-   [fqdn profile](identity-profiles/fqdn.md)), never on resolution alone.
+   primary anchor only on proof of domain control for the owner, under the
+   [fqdn profile](identity-profiles/fqdn.md).
 2. Whenever it seals *any* identity attestation — the agent's primary anchor always, a Verified
    Identity only where §12.2 is implemented — seals only after control is proven (§3), never on
    resolution.

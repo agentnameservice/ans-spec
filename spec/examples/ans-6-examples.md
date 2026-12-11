@@ -17,6 +17,13 @@ A verifier expecting `ans://agent.example.com` selects the second locator. It ve
 badge for `019be7f3-5720-77c9-9672-adae3394502f`, including the signed name and the certificate
 for the relevant role. If that registration is revoked, the first badge cannot take its place.
 
+Both registrations can authorize the same wildcard leaf. A callee configured to accept the
+second registration over mTLS fetches its badge, checks the ID
+`019be7f3-5720-77c9-9672-adae3394502f` and verifies that its current identity set lists the
+actual TLS client leaf. The leaf must cover `agent.example.com` and pass TLS client
+authentication. With the SCITT tier, the caller supplies the receipt and token for that ID on
+the same connection. Neither path requires a URI SAN.
+
 ## A.2 SCITT receipt structure
 
 `GET /v1/agents/{agentId}/receipt` → `application/scitt-receipt+cose`:
@@ -66,9 +73,9 @@ COSE_Sign1 [CBOR tag 18]
 │   ├── 3: 1787529600                                     ; iat
 │   ├── 4: 1787533200                                     ; exp (iat + 1h)
 │   ├── 5: "ans://v1.0.0.agent.example.com"               ; ansName
-│   ├── 6: [ {1: h'aebd…', 2: "X509-OV-CLIENT"},          ; validIdentityCerts
-│   │        {1: h'9e2c…', 2: "X509-OV-CLIENT"} ]         ;   (rotation overlap: two entries)
-│   ├── 7: [ {1: h'e7b6…', 2: "X509-DV-SERVER"} ]         ; validServerCerts
+│   ├── 6: [ {1: "SHA256:aebd…", 2: "X509-OV-CLIENT"},     ; validIdentityCerts
+│   │        {1: "SHA256:9e2c…", 2: "X509-EXTERNAL"} ]     ;   replacement during overlap
+│   ├── 7: [ {1: "SHA256:e7b6…", 2: "X509-DV-SERVER"} ]    ; validServerCerts
 │   └── 8: { "A2A": "SHA256:3b4f2c1a…" }                  ; metadataHashes
 └── Signature: 64 bytes, ECDSA P-256, IEEE P1363
 ```
@@ -90,8 +97,8 @@ tokens carry. A parser recomputes the hash and rejects the line on disagreement.
 
 ## A.5 Method-B exchange (DPoP + SCITT headers)
 
-The caller `ans://v1.0.0.agent.example.com` — the agent whose receipt and status token appear in
-A.2 and A.3 — invokes `POST /api/task` on `payments.example.com`, presenting a DPoP-bound OAuth
+The caller `ans://v1.0.0.agent.example.com` and the callee have selected Method B revision 2.
+The caller presents the receipt and token from A.2 and A.3 and invokes `POST /api/task` on `payments.example.com`, presenting a DPoP-bound OAuth
 access token:
 
 ```http
@@ -125,9 +132,9 @@ The `DPoP` value is a compact JWS. Decoded JOSE header — exactly four paramete
 }
 ```
 
-`x5c[0]` is the caller's Identity Certificate (DER, standard base64); its public key equals the
-`jwk` byte-for-byte, its `ans://` URI SAN names the caller, and its SHA-256 fingerprint appears
-in the status token's `validIdentityCerts`.
+Here `x5c[0]` is the imported Identity Certificate in A.3. It carries
+`DNS:agent.example.com` and no ANS URI. Its key matches the P-256 `jwk`, and its full-leaf
+fingerprint appears in the status token's identity list.
 
 Decoded payload:
 
@@ -138,7 +145,9 @@ Decoded payload:
   "iat": 1787529605,
   "jti": "4b6ff43ff44e3f65a4f8f3aad4b6f0e2",
   "ath": "fUHyO2r2Z3DZ53EsNrWBb0xWXoaNy59IiKCAqksmQEo",
-  "ans_profile": 1,
+  "ans_profile": 2,
+  "ans_agent_id": "7a4b2e91-83f6-4c12-9d58-bf1e6a3c9d07",
+  "ans_status_digest": "XscbYY6jNFDSbF8cjsSD_KxZ9G9-VmtHFtSqe1eLyFY",
   "ans_content_digest": "wT8MhptL9zBd-WXZkYTjY7AHo1vNNfPYZzVifJEzPJc"
 }
 ```
@@ -146,10 +155,13 @@ Decoded payload:
 `htu` is the normalized target (lowercased scheme/host, default port dropped, no query or
 fragment); `ath` is `base64url(SHA-256(access token))` and is present only because the request
 carries `Authorization: DPoP`; `ans_content_digest` is `base64url(SHA-256(content))` over the
-46 body octets shown (§7.13). The callee verifies the proof, binds it to the status token and
-receipt, verifies the content digest, records the `jti`, checks the access token's `cnf.jkt`
-against the proof key's RFC 7638 thumbprint while validating the token, and only then authorizes
-and processes the request.
+46 body octets shown (§7.13).
+
+`ans_agent_id` names the registration in A.3. The signer computes `ans_status_digest` from the
+complete binary COSE token before encoding it for the HTTP header. The headers and token digest
+above are illustrative. If the caller refreshes its token, it signs a new proof for the new
+token bytes. Substituting the second registration's token from A.1 fails both the ID and digest
+checks, even when its identity list includes this same leaf.
 
 The response carries the callee's own artifacts, which the caller verifies against the TLS Server
 Certificate it captured in the handshake:
