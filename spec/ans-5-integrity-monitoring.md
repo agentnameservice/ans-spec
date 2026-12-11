@@ -70,7 +70,12 @@ The AIM verifies each ACTIVE registration independently. A third party must dete
 | **Principal binding (BIOMETRIC_HASH)** | Verify the biometric credential against the declared verifier's public key. The raw biometric data is never transmitted; only a hash or zero-knowledge proof | Credential verifies and matches the registered binding | Only when `principalBinding.type` is `BIOMETRIC_HASH` |
 | **On-chain identity (ERC-8004)** | Verify agentId ownership on the Identity Registry, check Reputation Registry for active feedback | Owner address matches `principalBinding.identifier` | Only when `onChainId` references an ERC-8004 registration |
 
-**DNS pointer record types.** `_ans` and `_ans-badge` (or `_ra-badge`) TXT records MUST be verified. TLSA and HTTPS/SVCB records SHOULD be verified when the registration's attestation includes them.
+**DNS pointer record types.** The AIM MUST verify the profile's TXT pointers
+(`_ans`, `_ans-badge`, or `_ra-badge`, as applicable).
+It SHOULD verify HTTPS and SVCB records when the registration's attestation includes them.
+
+The AIM verifies older events as signed, including any TLSA records. It MUST exclude those
+records when checking current DNS, even if the latest event contains them.
 
 **DNS pointer content matching.** "Records exist and validate" means: (1) the record exists at the authoritative nameserver, (2) its content matches the TL-sealed expected value, and (3) the record's DNSSEC validation state is secure when the zone is signed. A record that exists but whose content does not match the sealed value is a `Mismatch` finding.
 
@@ -128,15 +133,9 @@ A verifier checks an agent through independent steps, each using a different tru
 | Step | Check | Trust channel | What it proves |
 | --- | --- | --- | --- |
 | 1 | PKI certificate validation | CA system | Standard TLS. Cannot detect a compromised CA |
-| 2 | DANE record validation (FQDN anchors) | DNS (DNSSEC) | The Server Certificate fingerprint matches the TLSA record at `_{port}._tcp.{agentHost}` for the endpoint's port ([ANS-3 §6.3](ans-3-dns-publication.md#63-family-trust-records)). A compromised CA alone cannot forge this record |
+| 2 | Optional DANE validation (FQDN anchors) | DNS (DNSSEC) | The presented Server Certificate matches a live, authenticated TLSA record for the endpoint. See [ANS-6 §5.3](ans-6-agent-authentication.md#53-danetlsa-optional-both-tiers) |
 | 3 | TL inclusion proof verification | TL (signed by KMS-rooted key) | The inclusion proof confirms the registration was sealed into the log. A tampered or deleted entry breaks the proof |
-| 4 | Live state match | DNS + TLS | The current DNS records and certificates match what was sealed |
-
-**TLSA parameters.** The RA specifies `TLSA 3 0 1 [sha256_hash]`: DANE-EE (usage 3), full Server Certificate (selector 0), SHA-256 (matching type 1). Selector 0 produces the same hash as the badge fingerprint in the TL, so a single SHA-256 computation of the Server Certificate serves both DANE and badge verification.
-
-**DNSSEC prerequisite for step 2.** DANE requires DNSSEC. Per RFC 6698 §4, a TLSA RRset whose DNSSEC validation state is not "secure" MUST be treated as unusable, and the client falls back to standard PKIX certificate validation. Without DNSSEC in the agent's zone, a client cannot verify the TLSA record, so the DANE and TL verification channels are unavailable to that client. The RA SHOULD verify
-DNSSEC status before provisioning TLSA records.
-
+| 4 | Live state match | DNS + TLS | The current ANS DNS records and certificates match what was sealed |
 
 ## 7. Integrity reporting principles
 

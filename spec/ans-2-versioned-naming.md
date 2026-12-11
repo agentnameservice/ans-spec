@@ -114,7 +114,7 @@ Steps 3 and 4 of the handshake sequence above require the party being authentica
   and MUST authenticate through application-layer means (API key, OAuth, delegation token).
 - **Both Server-Certificate-only.** Both parties authenticate via Server Certificates only; the session is server-authenticated TLS with no ANS Identity Certificate on either side. Step 6 (badge or TL verification) still runs on the callee.
 
-DANE (`_443._tcp` TLSA) remains an optional additional pinning check across all scenarios.
+Callers can also use DANE at the connection port ([ANS-6 §5.3](ans-6-agent-authentication.md#53-danetlsa-optional-both-tiers)).
 
 The combination a callee presents is fixed at registration ([ANS-1
 §7.2](ans-1-registration.md#72-registrations-without-an-identity-certificate)): a registration created

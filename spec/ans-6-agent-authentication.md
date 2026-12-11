@@ -145,10 +145,8 @@ Key paths a verifier reads:
 | Event type | `.payload.producer.event.eventType` |
 
 Certificate fingerprints are `SHA256:` followed by the lowercase-hex SHA-256 of the full
-DER-encoded certificate — the same value carried in the Server DANE TLSA record ([ANS-3
-§6.3](ans-3-dns-publication.md#63-family-trust-records)), so one hash computation serves both
-checks. Both certificate fields are arrays; a presented certificate matches when its fingerprint
-equals **any** entry, which absorbs the overlap window during certificate rotation (§8.2).
+DER-encoded certificate. A presented certificate matches if its fingerprint appears anywhere in
+the corresponding array. This allows old and new certificates to overlap during rotation (§8.2).
 
 Status values and their connection semantics:
 
@@ -515,18 +513,23 @@ sequenceDiagram
 
 ### 5.3 DANE/TLSA (optional, both tiers)
 
-Where the callee's zone is DNSSEC-signed, the caller MAY additionally validate the Server
-Certificate against the `_{port}._tcp.{agentHost}` TLSA record set (`3 1 1` or `3 0 1` — DANE-EE,
-SHA-256; [ANS-3 §6.3](ans-3-dns-publication.md#63-family-trust-records)), evaluating each record
-under its own selector and matching type: selector 1 is SHA-256 over the Server Certificate's
-SubjectPublicKeyInfo DER, selector 0 is SHA-256 over the full DER certificate and equals the
-fingerprint the badge and status token carry. The `{port}` label is the port the connection
-actually uses — under `ANS_DNSAID` the SVCB row's `port=` SvcParam, under `ANS_TXT` the endpoint
-URL's port. Check against **all** TLSA records — multiple records coexist during rotations, and a
-match on any one of them suffices. Per RFC
-6698 §4, a TLSA RRset that does not DNSSEC-validate as "secure" is unusable and MUST be ignored
-rather than trusted. See [ANS-5 §5](ans-5-integrity-monitoring.md#5-verification-procedure-verifier-facing)
-for where DANE sits among the verification channels.
+The caller MAY use DANE in addition to the TLS and ANS certificate checks in §§5.1–5.2.
+Look up `_{port}._tcp.{agentHost}` using the port of the connection. Only live,
+DNSSEC-authenticated TLSA records count toward a match, even if an older badge contains a
+different value.
+
+A caller using DANE MUST support `3 1 1` (SHA-256 of the DER-encoded SubjectPublicKeyInfo)
+and `3 0 1` (SHA-256 of the full DER certificate). A record is usable if its association data
+is well-formed and the caller supports its certificate usage, selector, and matching type
+under its policy.
+
+The caller MUST reject the connection if DNSSEC validation is `bogus` or if a nonempty,
+authenticated TLSA set has no usable match for the presented Server Certificate.
+One usable match suffices during rollover. If DNSSEC proves the records are
+absent or the zone is unsigned, the caller MAY proceed under its usual TLS and ANS checks
+when policy permits. A caller that requires DANE MUST reject any connection without an
+authenticated match. See [RFC 6698 §4.1](https://www.rfc-editor.org/rfc/rfc6698#section-4.1)
+and [RFC 7671 §10.3](https://www.rfc-editor.org/rfc/rfc7671#section-10.3).
 
 ## 6. Authenticating a caller — Method A: mTLS
 
@@ -1025,8 +1028,8 @@ moment new certificates deploy:
   re-compare before rejecting — the sealed event after rotation carries the updated arrays. One
   extra round trip on the first post-rotation connection, no false rejections. Proactive cache
   refresh shrinks the window further.
-- **DANE**: during Server Certificate rotation both old and new TLSA records exist; §5.3's
-  check-all-records rule covers it.
+- **DANE**: operators can publish TLSA records for both the old and new credentials during
+  rollover (§5.3).
 
 The audit endpoint (`GET /v1/agents/{agentId}/audit`) provides the full lifecycle history when
 forensics are needed.
@@ -1279,7 +1282,7 @@ line, a complete Method-B request/response exchange) live at
 
 - ANS-1 [`ans-1-registration.md`](ans-1-registration.md): registration aggregate, lifecycle, rotation.
 - ANS-2 [`ans-2-versioned-naming.md`](ans-2-versioned-naming.md): ANSName, Identity Certificate URI SAN, mTLS handshake shapes.
-- ANS-3 [`ans-3-dns-publication.md`](ans-3-dns-publication.md): `_ans-badge` and TLSA family trust records.
+- ANS-3 [`ans-3-dns-publication.md`](ans-3-dns-publication.md): DNS discovery and the `_ans-badge` record.
 - ANS-4 [`ans-4-transparency.md`](ans-4-transparency.md): TL public API, receipts, key distribution, checkpoint anchoring.
 - ANS-5 [`ans-5-integrity-monitoring.md`](ans-5-integrity-monitoring.md): out-of-band verification checks and channels.
 - Trust Index [`TRUST_INDEX_SPEC.md`](https://github.com/agentnameservice/trust-index-spec/blob/main/TRUST_INDEX_SPEC.md): interaction-context authentication-strength classes (Appendix C, informative mapping in §3.3).
