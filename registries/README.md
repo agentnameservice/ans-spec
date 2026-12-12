@@ -1,10 +1,11 @@
 # Known ANS Registries
 
 `known-registries.json` is a directory of public ANS registries. A
-registry is a Registration Authority (RA) and the Transparency Log (TL)
-it publishes to; an operator usually runs a production and a test
-environment of each. Tooling reads this file so a consumer can pick a
-registry and environment by name instead of typing URLs.
+registry is a Transparency Log (TL) and the Registration Authority (RA)
+that publishes to it; an operator usually runs a production and a test
+environment of each. The TL is always public; the RA is listed when it
+is. Tooling reads this file so a consumer can pick a registry and
+environment by name instead of typing URLs.
 
 Being listed records that a registry exists and where its endpoints
 are. It is not an endorsement, it does not make the registry trusted,
@@ -18,7 +19,10 @@ registries/
 ├── README.md                     this document
 ├── known-registries.schema.json  JSON Schema 2020-12 for the data file
 ├── known-registries.json         the data
-└── validate.py                   structural checks run by CI
+├── validate.py                   structural checks run by CI
+├── test_validate.py              tests for validate.py
+├── scan.py                       live scan of the listed Transparency Logs
+└── test_scan.py                  tests for scan.py
 ```
 
 ## Entry fields
@@ -36,9 +40,15 @@ Each environment:
 
 | Field | Meaning |
 |---|---|
-| `ra` | RA origin. ANS-1 routes are served under it. |
+| `ra` | Optional. RA origin. ANS-1 routes are served under it. Absent when the RA is not publicly reachable. |
 | `tl` | TL origin. `/checkpoint`, `/root-keys`, and the ANS-4 read routes are served under it. |
 | `identityCa` | Optional. The `url` of the PEM bundle the operator publishes for the CA certificates that issue this environment's identity certificates, and the `sha256` of its bytes. |
+
+An operator whose RA is not publicly reachable omits `ra`. Tooling
+reads the omission as a signal that registration operations are not
+available for that environment. Everything served under `tl` is
+unaffected, so verification for that environment proceeds as for any
+other.
 
 ## What the directory does not carry
 
@@ -82,3 +92,34 @@ python3 -I registries/validate.py
 Neither check touches the network. Bundles published elsewhere are
 checked for shape only, and liveness of the listed endpoints is an
 operational concern for monitors, not a gate on this repository.
+
+## Live scan
+
+`scan.py` fetches the public surface of each listed Transparency Log
+and reports where it departs from
+[ANS-4 §5](../spec/ans-4-transparency.md#5-public-verification-api).
+It is run by hand, by an operator before opening a pull request or by
+a maintainer reviewing one, and is not a CI gate:
+
+```bash
+python3 -I registries/scan.py            # every listed registry
+python3 -I registries/scan.py godaddy    # the named registries only
+```
+
+For each environment it checks that:
+
+- `{tl}/root-keys` is one or more verifier lines, each a P-256 key
+  whose declared key hash matches the key, with no key published
+  under two names.
+- `{tl}/checkpoint` is a signed note with an origin, a decimal tree
+  size, and a 32-byte root hash, carrying a signature line by a
+  `/root-keys` key published under the origin's name.
+- `{tl}/v1/log/checkpoint` is JSON carrying `logSize`, `rootHash`,
+  `originName`, `checkpointFormat`, `checkpointText`, and `signatures`,
+  with the same origin. `createdAt` is not checked.
+- `identityCa.url`, when listed, serves bytes whose SHA-256 equals
+  `identityCa.sha256`.
+
+It checks reachability and shape. It does not verify signatures, walk
+tiles, or read any agent, so a clean scan is not evidence that a log
+is honest.
