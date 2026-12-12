@@ -70,7 +70,9 @@ covering the new tree root as each batch seals. The append response is `200` wit
 **dedupes by content hash**, so a retried submission of the exact same signed bytes lands on the same leaf
 rather than a duplicate. Receipts are retrieved afterward from the per-object receipt endpoints.
 
-Per-object reads serve one agent's or identity's sealed state: the badge (latest sealed event plus inclusion proof and computed status), the audit history (every event on the object's stream, each with its own proof), the COSE receipt, and — for agents — a status token (§5.2).
+The badge serves a sealed event with its inclusion proof and computed status. The audit history
+includes every event on the object's stream with its proof. The TL also serves a COSE receipt
+and, for agents, a status token (§5.2).
 
 Bulk reads are the checkpoint endpoints plus the static C2SP tile surface (§5.2): consumers that want the whole log walk the tiles; there is no separate paginated range API.
 
@@ -142,6 +144,40 @@ surface.
 assertion of the agent's computed status (`application/ans-status-token+cbor`; default TTL one
 hour), signed by the same TL key. Verifiers that need a fresh liveness signal without walking
 proofs consume this; verifiers MUST check the token's expiry themselves.
+
+**Renewal snapshots.** The TL MUST accept a new `AGENT_RENEWED` only if it carries
+`renewalStatus: SUCCESS` and the complete certificate snapshot required by
+[ANS-1 §6.3](ans-1-registration.md#63-agent_renewed). The RA attests to the certificates in its
+committed state. The TL checks the event format and the certificate groups required by the
+registration. Once sealed, the snapshot replaces the preceding certificate evidence in full.
+A retry of an already-sealed event returns the original append result under §4.
+
+For an already-sealed renewal, `SUCCESS` and a complete snapshot establish eligibility.
+If `renewalStatus` is absent, the TL MAY use a complete snapshot only when it can establish
+that the authenticated producer issued `AGENT_RENEWED` only on successful completion at the
+time. Incomplete snapshots and renewals marked `PENDING` or `FAILED` are ineligible.
+The badge MUST skip ineligible renewals and serve the preceding eligible envelope with its own
+inclusion proof, subject to expiry and any later deprecation or revocation. If no eligible
+snapshot exists, the TL MUST NOT serve current certificate evidence or issue a status token.
+The audit history preserves every original envelope, including skipped renewals. Its inclusion
+proof identifies the original leaf once a checkpoint covers it.
+
+For an `ACTIVE` registration the TL computes status at read time from the selected snapshot's
+sealed `expiresAt` under [ANS-1 §7.3](ans-1-registration.md#73-expiry). It reports `EXPIRED`
+after that instant, `WARNING` within the warning window through that instant, and `ACTIVE`
+before the warning window.
+
+When issuing a status token, the TL MUST take both certificate lists from the same snapshot as
+the badge. Use the V2 arrays or the V1 `valid*Certs` arrays (falling back to the corresponding
+singleton for a historical V1 event without that array). Include all still-valid overlap
+fingerprints and exclude expired entries using their attested `notAfter` where available.
+The badge retains those dates in its signed payload. The token's `exp` MUST be no later than
+the earliest of `iat` plus the configured token lifetime, the snapshot's `expiresAt`, and any
+included certificate's known `notAfter`.
+
+The status-token endpoint MUST return HTTP 410 for `EXPIRED` or `REVOKED`. Token issuance
+resumes when a sealed renewal restores all required certificate groups on an `ACTIVE` RA
+registration. Revocation is permanent for that registration.
 
 **Checkpoints and tiles.** The raw checkpoint at `GET /checkpoint` is a C2SP signed note. Its
 primary signature line carries `<4-byte keyhash> ‖ <ASN.1 DER ECDSA signature over SHA-256(note
@@ -278,8 +314,8 @@ injected to the compromise window.
 
 ### 9.3 Sealed event types
 
-The TL records the agent event family — `AGENT_REGISTERED`, `AGENT_RENEWED`, `AGENT_DEPRECATED`,
-`AGENT_REVOKED` — and the
+The TL records the agent event family — `AGENT_REGISTERED`, `AGENT_RENEWED` (both Server Certificate
+renewal and Identity Certificate rotation), `AGENT_DEPRECATED`, `AGENT_REVOKED` — and the
 Verified-Identity event family — `IDENTITY_VERIFIED`, `IDENTITY_UPDATED`, `IDENTITY_REVOKED`,
 `IDENTITY_LINKED`, `IDENTITY_UNLINKED` (defined in
 [ANS-0 §8.1](ans-0-identity-anchor.md#81-the-identity-event-family-and-ingest)). ANS-4 specifies
