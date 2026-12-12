@@ -95,7 +95,10 @@ Conformant implementations MUST gate identity-certificate issuance on the presen
 
 After publishing the production records, the AHP calls `verifyDNS(agentId)`. The RA queries the records live; a DNSSEC-authenticated mismatch blocks activation. TLSA, SVCB, and HTTPS lookups carry the resolver's DNSSEC Authenticated-Data result into the sealed event as `dnsRecordsProvisioned[].dnssecVerified`; TXT lookups do not carry the flag.
 
-When the records verify, the RA transitions the registration to `ACTIVE` and enqueues the `AGENT_REGISTERED` event to the ANS-4 TL in the same transaction. The event payload is constructed and signed once; retries replay the exact same bytes and signature (the TL dedupes by content hash).
+Once the records verify, an RA using ANS-4 persists the signed `AGENT_REGISTERED` event and
+submits it to the TL. The RA MUST wait for the TL to acknowledge the seal before
+committing `ACTIVE` and reporting success.
+A retry of `verifyDNS` replays the original event bytes and signature so the TL can recognize a duplicate.
 
 ### 4.4 The state machine
 
@@ -109,7 +112,7 @@ When the records verify, the RA transitions the registration to `ACTIVE` and enq
                     ┌──────────────┐         ┌───────────────────┐
                     │ PENDING_DNS  │────────▶│ EXPIRED / REVOKED │
                     └──────┬───────┘         └───────────────────┘
-                           │ published records verified
+                           │ DNS verified and TL seal acknowledged where applicable
                            ▼
                     ┌──────────────┐         ┌──────────────┐
                     │    ACTIVE    │────────▶│  DEPRECATED  │
@@ -123,16 +126,15 @@ When the records verify, the RA transitions the registration to `ACTIVE` and enq
 ```
 
 `REVOKED`, `FAILED`, and `EXPIRED` are terminal. Revocation is idempotent. Cancelling a pending
-registration transitions it to `REVOKED` without a TL event (no log entry exists for an agent that never
-reached `ACTIVE`), revoking any already-issued Identity Certificates at the private CA — except a
-`PENDING_VALIDATION` registration still awaiting its domain-control challenge, which is refused
-(`CANNOT_CANCEL`) and lapses to `EXPIRED` on its own; the pre-activation expiry sweep likewise emits no TL
-event.
+registration transitions it to `REVOKED` without a TL event and revokes any already-issued Identity
+Certificates at the private CA. The RA refuses to cancel a `PENDING_VALIDATION` registration still
+awaiting its domain-control challenge (`CANNOT_CANCEL`). It lapses to `EXPIRED` on its own.
+The pre-activation expiry sweep likewise emits no TL event.
 
 `DEPRECATED` and `FAILED` are defined states (`ACTIVE → DEPRECATED` a valid transition, `FAILED` a
 pending-side terminal), but no RA operation drives either today (§6.3).
 
-Certificate renewal and rotation on an `ACTIVE` registration emit a TL event without changing its stored lifecycle status. Everything before activation is RA-internal.
+Certificate renewal and rotation on an `ACTIVE` registration emit a TL event without changing its stored lifecycle status.
 
 ## 5. Identifiers
 
@@ -177,12 +179,16 @@ friendlier short field name `reason`; the sealed event canonicalizes to `revocat
 
 ### 6.3 `AGENT_RENEWED`
 
-The RA MUST submit a signed `AGENT_RENEWED` with `renewalStatus: SUCCESS` for every completed
-Server Certificate renewal (CSR or BYOC) and every completed Identity Certificate rotation.
-It MUST commit the certificate change, operation completion, and signed event for delivery atomically.
-The RA MUST replay the original signed bytes on delivery retry and deliver successive snapshots for
-the same registration in commit order. A pending, failed, or cancelled operation MUST NOT replace
-current certificate evidence or publish a successful renewal. API success can precede TL sealing.
+For each completed Server Certificate renewal (CSR or BYOC) or Identity Certificate rotation,
+the RA MUST sign an `AGENT_RENEWED` event with `renewalStatus: SUCCESS`. It MUST atomically commit
+the certificate change, operation completion, and signed event for delivery. API success can
+precede TL sealing.
+
+The RA MUST replay the original signed bytes on retry and deliver renewal snapshots for the same
+registration in commit order unless revocation supersedes them. A queued renewal MUST NOT delay
+revocation or restore a revoked registration.
+A pending, failed, or cancelled operation MUST NOT replace current certificate evidence or
+publish a successful renewal.
 
 Each event MUST carry the complete certificate snapshot at commit, including any changes already
 committed to the other group. Preserve current registration metadata, including applicable
@@ -230,7 +236,7 @@ never stored on the registration; the list response carries no identities field.
 | --- | --- | --- | --- | --- | --- |
 | **Version bump** | Code or config change | A full new registration: new `version`, same `agentHost`, display name, endpoints, and exactly one of server CSR / BYOC (an Identity CSR MAY be included) | The new registration runs the full sequence — fresh domain-control proof, certificate issuance, DNS verification | `AGENT_REGISTERED` (for the new registration) | New per-version records published by the AHP; the prior version's records are untouched |
 | **Renewal (Server Certificate)** | Certificate approaching expiration | A renewal submission (CSR or BYOC) on the renewal routes | Validates domain control (DNS-01 TXT or HTTP-01) and issues the CSR certificate or accepts the BYOC certificate | `AGENT_RENEWED` (§6.3) | None |
-| **Identity-certificate rotation** | Key roll on an identity-bearing registration | A fresh `identityCsrPEM` | Issues a new Identity Certificate at the private CA. Additive: the prior certificate remains valid until it expires. No fresh domain-control proof. `ACTIVE` registrations only; a registration created without an Identity CSR is refused (`IDENTITY_CSR_NOT_PERMITTED`, 409) | `AGENT_RENEWED` (§6.3) | AHP updates any published fingerprint records per ANS-3 |
+| **Identity-certificate rotation** | Key roll on an identity-bearing registration | A fresh `identityCsrPEM` | Issues a new Identity Certificate at the private CA. Additive: the prior certificate remains valid until it expires. No fresh domain-control proof. `ACTIVE` registrations only; a registration created without an Identity CSR is refused (`IDENTITY_CSR_NOT_PERMITTED`, 409) | `AGENT_RENEWED` (§6.3) | None |
 | **Revocation** | Agent shutdown or version retirement | `reason` (RFC 5280 reason name token) | Revokes Identity Certificates at the issuing private CA (Server Certificates are not revoked at their issuer) and transitions the registration | `AGENT_REVOKED` | The revocation response lists `dnsRecordsToRemove`; the AHP removes them |
 
 One exception to the renewal re-proof: a CSR renewal whose provider order arrives with no challenges (ACME
@@ -290,8 +296,8 @@ required group still has a valid replacement in the sealed evidence. Each certif
 its own validity and revocation checks: the aggregate expiry does not extend an individual certificate's
 validity or make a revoked certificate usable. See the [overlap example](examples/ans-1-examples.md#a4-certificate-expiry-during-overlap).
 
-Certificate lapse does not change RA state on an `ACTIVE` registration and emits no event; the TL derives
-`WARNING` and `EXPIRED` at read time from the latest sealed snapshot's `expiresAt`
+Certificate lapse on an `ACTIVE` registration leaves the RA state unchanged and emits no event. The TL
+derives `WARNING` and `EXPIRED` at read time from the current certificate snapshot's `expiresAt`
 ([ANS-4 §5.2](ans-4-transparency.md#52-receipts-status-tokens-checkpoints)). The RA's expiry sweep applies only to
 pending registrations: a lapsed `PENDING_VALIDATION` row is retired to `EXPIRED` without a TL event.
 
@@ -342,7 +348,9 @@ validation occurred. An `AGENT_RENEWED` timestamp alone cannot establish that ti
 | Scenario | Consequence | RA response |
 | --- | --- | --- |
 | AHP unavailable for extended period | Certificates expire; TLS fails | The RA cannot auto-renew (the AHP owns its private keys). RA state is unchanged; the TL derives `WARNING` and then `EXPIRED` at read time from the sealed `expiresAt` |
-| TL unavailable | Agent-lane event delivery is deferred | Activation, server renewal, and identity rotation commit locally with the signed event queued for delivery. The RA retries byte-for-byte until the TL accepts it. Identity-lane writes (ANS-0) fail closed with `TL_UNAVAILABLE` |
+| TL unavailable during activation | The registration remains `PENDING_DNS` | Return `503 TL_UNAVAILABLE`. The AHP can retry `verifyDNS` (§4.3). |
+| TL unavailable after server renewal or identity rotation | The certificate change commits locally with its signed snapshot queued for delivery | Retry the original signed bytes unless revocation supersedes the renewal (§6.3). |
+| TL unavailable during an identity-lane write (ANS-0) | The write fails closed | Return `503 TL_UNAVAILABLE`. |
 
 ## Appendix A: Worked examples (non-normative)
 

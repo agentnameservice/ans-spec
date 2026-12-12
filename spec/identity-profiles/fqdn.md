@@ -42,8 +42,9 @@ this profile only states how it maps onto the gate. Checks, in order:
    the CSR but is trusted only because step 1 proved the domain (ANS-0 §3.2, "the apparent
    exception that proves the rule").
 
-Once both proofs pass, the registration proceeds to DNS verification. Activation queues the signed
-agent event for TL delivery ([ANS-1 §4.3](../ans-1-registration.md#43-step-3--verify-dns-activation)).
+Once both proofs pass, the registration proceeds to DNS verification. In a deployment using
+ANS-4, the RA reports `ACTIVE` after the TL acknowledges the signed `AGENT_REGISTERED` event
+([ANS-1 §4.3](../ans-1-registration.md#43-step-3--verify-dns-activation)).
 The certificate binding supplies the proof for this profile.
 
 ## 3. Key source and selection
@@ -54,15 +55,15 @@ key per certificate.
 
 ## 4. Seal tier
 
-The FQDN's certificate evidence is sealed on the agent stream at registration and after every
-Server Certificate renewal or Identity Certificate rotation. Each `AGENT_RENEWED` carries the
+The FQDN's certificate evidence is sealed on the agent stream at registration. For each
+completed Server Certificate renewal or Identity Certificate rotation, `AGENT_RENEWED` carries the
 resulting certificate groups in the applicable wire format
 ([ANS-1 §6.3](../ans-1-registration.md#63-agent_renewed)). Verified Identities linked to the
 agent have their own event streams.
 
 ## 5. Freshness and monitoring
 
-Use the latest sealed certificate snapshot and its `expiresAt` for certificate freshness.
+Use the badge's current certificate snapshot and its `expiresAt` for certificate freshness.
 For domain-control freshness, use evidence of the last domain validation. An Identity Certificate
 rotation requires no new domain proof, and a Server Certificate renewal can reuse a prior ACME
 authorization. The `AGENT_RENEWED` timestamp alone cannot date a fresh proof. ANS-5 monitors

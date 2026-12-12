@@ -18,7 +18,7 @@
         },
         "version": {
           "description": "Semantic version of the agent",
-          "pattern": "^v\\d+\\.\\d+\\.\\d+$",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$",
           "type": "string"
         }
       },
@@ -69,7 +69,6 @@
           "type": "array"
         }
       },
-      "required": [],
       "type": "object"
     },
     "CertificateExtended": {
@@ -117,6 +116,7 @@
           "description": "DNS record type",
           "enum": [
             "HTTPS",
+            "SVCB",
             "TLSA",
             "TXT"
           ],
@@ -126,6 +126,7 @@
       "type": "object"
     },
     "Event": {
+      "description": "Sealed event as read from the log. Historical renewals can contain incomplete evidence. New submissions follow the ingest requirements in ANS-1 §6.3 and the TL OpenAPI.",
       "properties": {
         "agent": {
           "$ref": "#/definitions/Agent"
@@ -169,7 +170,7 @@
           "type": "string"
         },
         "renewalStatus": {
-          "description": "Status of certificate renewal. Completed server renewal and identity rotation events carry SUCCESS.",
+          "description": "New server renewal and identity rotation events carry SUCCESS. Historical sealed entries can omit this field or record PENDING or FAILED.",
           "enum": [
             "FAILED",
             "PENDING",
@@ -210,10 +211,12 @@
         "ansName",
         "eventType",
         "agent",
-        "attestations",
-        "issuedAt",
         "raId",
         "timestamp"
+      ],
+      "anyOf": [
+        { "required": ["attestations", "issuedAt"] },
+        { "properties": { "eventType": { "enum": ["AGENT_RENEWED"] } } }
       ],
       "type": "object"
     },

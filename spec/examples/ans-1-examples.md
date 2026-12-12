@@ -135,9 +135,11 @@ The badge now carries all four fingerprints. A status token issued on November 1
 Identity Certificates and both Server Certificates. A token issued before the rotation cannot
 authorize the new Identity Certificate.
 
-The attested `expiresAt` is `2027-01-01T00:00:00Z`. After `2026-12-01T00:00:00Z`, the first
-Server Certificate has expired, but the second Server Certificate remains valid and the Identity
-Certificate group remains valid beyond it. The Server Certificate group's validity includes
+A token issued at `2026-11-30T23:30:00Z` with a configured one-hour lifetime lists all four
+fingerprints. The first Server Certificate expires 30 minutes later, so the token's `exp` is
+`2026-12-01T00:00:00Z`. A token issued one second after that instant lists only the second
+Server Certificate and both Identity Certificates. The badge retains all four fingerprints
+and its attested `expiresAt` of `2027-01-01T00:00:00Z`. The Server Certificate group's validity includes
 `2027-01-01T00:00:00Z`; it lapses only when the current instant is later than that boundary.
 
 For a server renewal on a registration created without Identity Certificates, the same two server

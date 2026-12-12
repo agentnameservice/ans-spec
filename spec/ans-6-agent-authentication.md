@@ -124,7 +124,8 @@ fingerprint arrays (§7.5), and its whole point is a request path free of per-re
 
 ### 4.1 Badge
 
-`GET /v1/agents/{agentId}` on the TL returns the badge: the agent's most recent sealed event
+`GET /v1/agents/{agentId}` on the TL returns the badge. It contains the latest sealed event
+eligible under [ANS-4 §5.2](ans-4-transparency.md#52-receipts-status-tokens-checkpoints),
 wrapped in the TL envelope, with a Merkle inclusion proof (`merkleProof`), a `status` computed at
 query time, and the TL's signature over the payload. In a `schemaVersion: "V2"` envelope, the
 inner event carries `ansId`, `ansName`, `agent {host, name, version, providerId}`, and
@@ -271,8 +272,9 @@ Input: receiptBytes, trusted key set (from /root-keys)
 ```
 
 A receipt never goes stale — the tree is append-only, so a valid inclusion proof is valid
-forever. It also never proves liveness: a receipt for a since-revoked agent still verifies.
-Always pair it with a status token or badge status check (§11.2).
+forever. A receipt for a since-revoked agent or a historical `AGENT_RENEWED` whose success is
+unconfirmed still verifies. Use the current badge or status token to check liveness and
+which certificates the registration covers (§11.2).
 
 ### 4.4 Status token
 
@@ -286,7 +288,7 @@ header carries `1` (alg) = `-7`, `4` (kid) as in §4.3, and `3` (content type) =
 | 1 | `agentId` | UUID string |
 | 2 | `status` | `ACTIVE`, `WARNING`, `DEPRECATED`, `EXPIRED`, `REVOKED` |
 | 3 | `iat` | int64, Unix seconds |
-| 4 | `exp` | int64, Unix seconds (default TTL one hour) |
+| 4 | `exp` | int64, Unix seconds, bounded by the configured TTL (default one hour) and the certificate evidence under [ANS-4 §5.2](ans-4-transparency.md#52-receipts-status-tokens-checkpoints) |
 | 5 | `ansName` | e.g. `ans://v1.0.0.agent.example.com` |
 | 6 | `validIdentityCerts` | array of cert entries |
 | 7 | `validServerCerts` | array of cert entries |
@@ -297,8 +299,8 @@ CBOR byte string (decoders SHOULD also accept the `SHA256:<hex>` text form) — 
 certificate type, drawn from the `CertificateExtended.type` enum of the V2 schema (e.g.
 `X509-OV-CLIENT`, `X509-DV-SERVER`). The type is informational: verification decisions compare
 fingerprints, never types, and consumers SHOULD compare the type case-insensitively (the badge
-JSON enum is uppercase; implementations have emitted lowercase in the CBOR form). A token issued
-after sealing lists the still-valid fingerprints in the new snapshot, including both certificates
+JSON enum is uppercase; implementations have emitted lowercase in the CBOR form). A token lists
+the still-valid fingerprints in the current certificate snapshot, including both certificates
 during overlap. A token issued earlier can lack the replacement fingerprint even while the token
 is valid ([§8.2](#82-certificate-rotation)). `metadataHashes` lets a
 verifier hash a fetched Agent Card and detect post-registration tampering
@@ -325,14 +327,13 @@ Input: tokenBytes, trusted key set, clock-skew tolerance (≤ 10 minutes)
    (after the signature, as in §4.3 step 3)
 6. Decode the integer-keyed payload
 7. Assert now ≤ exp + skew
-8. Assert status is not terminal (EXPIRED, REVOKED)
+8. Reject EXPIRED or REVOKED
 ```
 
-**Terminal states return `410 Gone`, not a token.** The TL refuses to issue status tokens for
-EXPIRED or REVOKED agents; the absence of a fresh token *is* the revocation signal. Verifiers
-MUST treat the inability to obtain a fresh status token as equivalent to revocation, subject to
-the failure policy in §9. A `501` means the deployment has not enabled status tokens; clients
-fall back to the badge tier.
+**HTTP 410.** A verifier receiving `410 Gone` MUST reject the current verification. The badge
+distinguishes `EXPIRED` from `REVOKED`. After certificate expiry a client may fetch a fresh
+token once a sealed renewal restores all required certificate groups on an `ACTIVE` RA
+registration. Revocation is permanent. Other token-fetch failures follow §9.
 
 ### 4.5 Root keys
 
@@ -402,9 +403,8 @@ mechanism this spec verifies.
 
 Artifacts are refreshed by each agent's own runtime in the background, never in the request path:
 
-- **Status token**: re-fetched on an interval comfortably inside the TTL (the reference
-  implementation polls every ~30 minutes against a one-hour TTL; proactive refresh at 50% TTL is
-  a reasonable default).
+- **Status token**: refresh before its actual `exp`. Refreshing halfway between `iat` and
+  `exp` allows for an overlap certificate that shortens the configured lifetime.
 - **Receipt**: re-fetched only when the agent's latest sealed event changes — certificate
   rotation or a version's registration ([ANS-1 §7](ans-1-registration.md#7-lifecycle-operations)).
 
@@ -506,8 +506,8 @@ sequenceDiagram
    the badge tier.
 3. **Verify the receipt** (§4.3 algorithm). Malformed → fall back to badge tier; a *failed*
    Merkle proof or signature → reject (§9).
-4. **Verify the status token** (§4.4 algorithm). Expired → fall back per §9; terminal status →
-   reject.
+4. **Verify the status token** (§4.4 algorithm). For an expired token, apply §9.4. For an
+   `EXPIRED` or `REVOKED` agent, reject.
 5. **Bind to the connection.** The Server Certificate's fingerprint must equal some
    `validServerCerts` entry; the receipt event's `agent.host` must equal the host the caller
    resolved and dialed, and the certificate must pass standard hostname verification against that
@@ -587,7 +587,7 @@ both artifacts locally (§4.3, §4.4) and binds them to the presented certificat
 | Fingerprint | Status token `validIdentityCerts` | Matches any entry |
 | DNS SAN | Receipt event `agent.host` | Equal |
 | URI SAN | Receipt event `ansName` / status token `ansName` | Equal |
-| — | Status token `status` | Not terminal |
+| — | Status token `status` | Reject `EXPIRED` or `REVOKED` |
 | — | Status token `exp` | Not expired |
 
 Either header absent → fall back to the badge tier (§6.2).
@@ -618,7 +618,7 @@ attestations), run them after ANS verification instead.
 | DNS SAN missing, not exactly one, or ≠ URI SAN host | Not a conformant Identity Certificate |
 | No `_ans-badge` record for the caller's FQDN (badge tier) | NXDOMAIN → reject (§9.1 — revocation removes the record, so determinate absence is adverse); SERVFAIL/timeout → apply failure policy |
 | Badge URL host not a trusted TL | Reject |
-| Status terminal (`EXPIRED` / `REVOKED`) | Reject |
+| Status `EXPIRED` or `REVOKED` | Reject |
 | Fingerprint matches no identity-cert entry | Reject (badge tier: refresh once first, §8.2) |
 | DNS SAN ≠ `agent.host` or URI SAN ≠ `ansName` | Reject |
 
@@ -902,7 +902,7 @@ Method A (or both — the methods are not mutually exclusive on one callee).
 | `ans_content_digest` absent, malformed, or mismatched, including a value other than the empty-content digest on a request without content | Reject |
 | `iat` outside window; `jti` missing or oversize | Reject |
 | Missing status token (or missing receipt where required) | Reject — §10.1 makes accepting this non-conformant, and the absence may be an intermediary stripping headers (§9.7) |
-| Status token invalid, expired, or terminal status | Reject (expired: §9.4) |
+| Invalid or expired token, or agent status `EXPIRED` or `REVOKED` | Reject (expired token: §9.4) |
 | Fingerprint not in `validIdentityCerts`; no/mismatched `ans://` URI SAN; receipt names a different agent | Reject |
 | `jti` already seen; replay cache full or erroring | Reject (fail closed) |
 
@@ -1053,13 +1053,11 @@ fail-open-with-cache applies to an unreachable TL, never to a record that is aff
 | Fail open | Accept unverified | NOT RECOMMENDED |
 
 **The outage cascades across tiers.** Badges and status tokens come from the same log, so a TL
-outage degrades both tiers at once: §9.4's badge fallback lands on this section's outage rows,
-not on a live tier. The onset is bounded — nothing changes until the status-token TTL + skew
-(plus any §9.4 grace) expires, so the offline property absorbs any outage shorter than that
-bound. Past it, the remaining choices are the cached-badge row, whose staleness threshold now
-also bounds a growing revocation blind spot (§11.1), or failing closed. Deployments SHOULD
-treat the token TTL as their TL-outage budget and set the badge-cache staleness threshold with
-the composed exposure in mind.
+outage degrades both tiers at once. The §9.4 badge fallback follows the outage policies above.
+Offline verification can continue through the token's actual `exp` plus permitted skew and
+any §9.4 grace. Past that point, the remaining choices are the cached-badge row or failing
+closed. Deployments SHOULD account for revocation latency (§11.1) when setting their
+badge-cache staleness threshold.
 
 ### 9.3 Receipt unavailable (SCITT tier)
 
@@ -1075,8 +1073,8 @@ fall back to the badge tier, or fail closed, per deployment policy.
 | Grace window | Accept a recently-expired token within a bounded grace (e.g. ≤ 1× TTL) | Extends the revocation-latency bound by the grace |
 | Fail closed | Reject | Secure; reduces availability |
 
-A `410 Gone` from the status-token endpoint is not a failure — it is the terminal-state signal
-and MUST reject (§4.4). A `501` means the TL has no status tokens; use the badge tier.
+On `410 Gone`, the verifier MUST reject the current verification (§4.4). On `501`, the TL
+has no status tokens and clients use the badge tier.
 
 ### 9.5 Unknown signing key (SCITT tier)
 
@@ -1110,7 +1108,7 @@ reopens the replay exposure that single-use proofs exist to close. Operationally
 4. **Fail closed.**
 
 Fallbacks apply to *missing or stale* evidence. Evidence that is present and **fails** — a bad
-Merkle proof, a forged signature, a fingerprint mismatch, a terminal status — is a rejection, not
+Merkle proof, a forged signature, a fingerprint mismatch, an `EXPIRED` or `REVOKED` status — is a rejection, not
 a trigger to try a weaker tier. Absence is not always innocent either: where the topology lets an
 intermediary remove headers — Method B's operating premise — a missing SCITT artifact on a `DPoP`
 request is a rejection (§7.11, §10.1), not a fallback trigger. §9.5's reasoning applies: that is
@@ -1126,7 +1124,7 @@ A conformant ANS-6 verifier (callee side):
    only with its SCITT binding: a callee that accepts DPoP proofs without verifying a status
    token against the proof certificate (§7.5) is non-conformant — that is not a degraded mode.
 2. Implements callee-side artifact verification per §4: receipt (JCS + RFC 9162 walk + TL
-   signature), status token (signature, `exp`, terminal-status handling), root-key handling with
+   signature), status token (signature, `exp`, rejection of `EXPIRED` and `REVOKED`), root-key handling with
    `kid` cross-reference.
 3. Under the badge tier, enforces the trusted-TL allowlist (§4.2) before every badge fetch and
    the §6.2 match set, including version selection.
