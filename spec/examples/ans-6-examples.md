@@ -232,3 +232,47 @@ empty-content value are computed fixtures. Assuming the other authentication che
 | Empty | A.5's 46 octets | Reject — content added |
 | Any, with the digest claim omitted | Any | Reject — missing required claim |
 | A.5's 46 octets | The same content carried with chunked transfer coding | Pass — chunk framing is excluded from the digest |
+
+## A.8 Revision 3 through a gateway
+
+The [signed request](ans-6-revision-3.json) includes the HTTP field values, body, test clock,
+trusted TL key and expected result. The caller sends a `POST` to
+`https://payments.example.com/api/task`. Its imported ML-DSA-44 Identity Certificate has a
+P-256 issuer, a matching DNS SAN and no ANS URI. The ES256 receipt seals a V3 registration
+event. The ES256 status token lists the leaf's full-DER fingerprint. The proof signs the
+registration ID, the digest of those exact token bytes and the request content digest.
+At `verificationTime` with revision 3 enabled, the first request succeeds and replay fails.
+
+| Item | Octets in this request |
+| --- | ---: |
+| DER Identity Certificate | 1,642 |
+| `DPoP` field value | 9,039 |
+| `X-SCITT-Receipt` field value | 2,364 |
+| `X-ANS-Status-Token` field value | 532 |
+| HTTP/1.1 header section, including field names, separators and terminating CRLF | 12,066 |
+
+Apache HTTP Server 2.4.67 returned HTTP 400 at its default field limit before this request
+reached the upstream. With `LimitRequestFieldSize 16400`, the same TLS proxy forwarded the
+fields intact, the verifier accepted the request, and replay returned HTTP 401. Repeating
+the test with an ML-DSA-44 issuer produced a 3,995-octet leaf and a 13,220-octet proof,
+with the same results. In both cases the protected header includes the public key twice,
+once in `jwk.pub` and once in the certificate.
+
+The [nginx core module](https://nginx.org/en/docs/http/ngx_http_core_module.html#large_client_header_buffers)
+documents a default of `large_client_header_buffers 4 8k`. A single request header field must
+fit in one buffer or nginx returns HTTP 400. Check both per-field and total header limits at
+every hop with representative certificates, receipt paths and OAuth tokens.
+
+## A.9 Selecting a revision from sealed metadata
+
+The callee's `HTTP-API` endpoint publishes these UTF-8 bytes with no trailing newline.
+
+```json
+{"ans_dpop":{"htu":"https://payments.example.com/api/task","revisions":[2,3]}}
+```
+
+The caller verifies that the callee's status token carries
+`metadataHashes["HTTP-API"] = "SHA256:d25c7164783eec9044acc4cd0be547eeee6d1691bc92ec1d5ddb59fca2fb3944"`.
+After the registration, protocol, target and TLS checks in §7.12, a caller permitting both
+revisions selects 3. Removing `3` changes the digest and stops selection from that document.
+The caller's own status token in A.8 authorizes the leaf signing the request.
