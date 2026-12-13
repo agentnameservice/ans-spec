@@ -126,10 +126,18 @@ A retry of `verifyDNS` replays the original event bytes and signature so the TL 
 ```
 
 `REVOKED`, `FAILED`, and `EXPIRED` are terminal. Revocation is idempotent. Cancelling a pending
-registration transitions it to `REVOKED` without a TL event and revokes any already-issued Identity
-Certificates at the private CA. The RA refuses to cancel a `PENDING_VALIDATION` registration still
-awaiting its domain-control challenge (`CANNOT_CANCEL`). It lapses to `EXPIRED` on its own.
-The pre-activation expiry sweep likewise emits no TL event.
+registration transitions it to `REVOKED` and revokes any already-issued Identity Certificates at
+the private CA. Cancellation MUST prevent further activation submissions and any in-flight
+`verifyDNS` from committing `ACTIVE`.
+
+If `AGENT_REGISTERED` may have reached the TL, the RA MUST durably record the cancellation and
+reconcile the submission with the TL. A missing acknowledgement alone does not establish failure.
+If the event seals, the RA MUST queue a signed `AGENT_REVOKED` for delivery before clearing the
+cancellation record. Cancellation emits no TL event if activation was never submitted or if the
+RA establishes that the submission definitively failed without sealing.
+
+The RA refuses to cancel a `PENDING_VALIDATION` registration still awaiting its domain-control
+challenge (`CANNOT_CANCEL`). The expiry sweep moves it to `EXPIRED` without a TL event.
 
 `DEPRECATED` and `FAILED` are defined states (`ACTIVE → DEPRECATED` a valid transition, `FAILED` a
 pending-side terminal), but no RA operation drives either today (§6.3).
@@ -155,7 +163,7 @@ The RA emits the following events to the ANS-4 Transparency Log. Each event carr
 
 ### 6.1 `AGENT_REGISTERED`
 
-Emitted at activation (the verify-dns transition to `ACTIVE`). Payload follows the **V2 TL format**: `ansId`
+The RA submits this event during `verifyDNS`, before committing `ACTIVE` (§4.3). Payload follows the **V2 TL format**: `ansId`
 (the RA-assigned agent id), `ansName`, a nested `agent` object (`host`, `name`, `version`), `attestations` —
 `identityCerts[]` (when the registration carries Identity Certificates) and `serverCerts[]`, each entry
 `{fingerprint, type, notAfter}`; `dnsRecordsProvisioned[]` as `{name, type, data}` records, each optionally

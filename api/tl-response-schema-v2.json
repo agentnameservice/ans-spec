@@ -216,6 +216,7 @@
       ],
       "anyOf": [
         { "required": ["attestations", "issuedAt"] },
+        { "properties": { "eventType": { "enum": ["AGENT_REVOKED"] } }, "required": ["issuedAt"] },
         { "properties": { "eventType": { "enum": ["AGENT_RENEWED"] } } }
       ],
       "type": "object"

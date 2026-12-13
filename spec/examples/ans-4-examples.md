@@ -105,7 +105,9 @@ leaf rather than appending a new one.
 }
 ```
 
-The revocation event carries no `attestations` block — it records the transition (`revocationReasonCode`, an RFC 5280 reason name token, and `revokedAt`) against the same `ansId` whose `AGENT_REGISTERED` leaf holds the attested state.
+`attestations` is optional on a V2 revocation. This example records the transition using
+`revocationReasonCode` (an RFC 5280 reason name token) and `revokedAt`. The `ansId` identifies the
+registration whose `AGENT_REGISTERED` leaf holds the attested state.
 
 ## A.4 Producer key registration
 

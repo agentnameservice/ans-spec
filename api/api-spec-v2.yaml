@@ -393,7 +393,9 @@ paths:
         other security reasons. Certificate added to CRL, registry entry flagged.
 
         For PENDING registrations (PENDING_CERTS or PENDING_DNS): Cancels
-        the registration, revokes any already-issued certificates.
+        the registration and revokes any already-issued Identity Certificates.
+        If activation may have reached the TL, the RA reconciles the submission
+        and queues AGENT_REVOKED if the TL sealed AGENT_REGISTERED.
 
         PENDING_VALIDATION registrations are not cancellable and will
         auto-expire.
