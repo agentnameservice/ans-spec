@@ -268,7 +268,10 @@ Input: receiptBytes, trusted key set (from /root-keys)
 
 A receipt never goes stale — the tree is append-only, so a valid inclusion proof is valid
 forever. It also never proves liveness: a receipt for a since-revoked agent still verifies.
-Always pair it with a status token or badge status check (§11.2).
+Always pair it with a status token or badge status check (§11.2). When a verifier uses a
+receipt with a status token, both MUST verify under the same trusted TL. The receipt
+event's `ansId` MUST match the token's `agentId`, and the full `ansName` MUST agree,
+including any version prefix.
 
 ### 4.4 Status token
 
@@ -509,9 +512,8 @@ sequenceDiagram
 5. **Bind to the connection.** The Server Certificate's fingerprint must equal some
    `validServerCerts` entry; the receipt event's `agent.host` must equal the host the caller
    resolved and dialed, and the certificate must pass standard hostname verification against that
-   same requested name (§5.1 step 4 — the artifacts alone cannot supply this anchor); the receipt
-   event and status token must name the same agent (full `ansName`, and the agent identifier when
-   both carry one). If the caller expected a specific registration, its name or ID MUST match
+   same requested name (§5.1 step 4). Check that the receipt and token identify the same
+   registration under §4.3. If the caller expected a specific registration, its name or ID MUST match
    the verified evidence (§8.1). Optionally compare `metadataHashes` against a fetched Agent Card.
 
 ### 5.3 DANE/TLSA (optional, both tiers)
@@ -578,9 +580,8 @@ in depth.
 ### 6.3 SCITT tier
 
 The caller sends its receipt and status token in the request headers (§4.6). The callee verifies
-both artifacts locally (§4.3, §4.4). They MUST come from the same trusted TL, and the
-receipt event's `ansId` MUST equal the status token's `agentId`. The callee checks the
-presented certificate against that registration:
+both artifacts locally (§4.3, §4.4), including the log, registration ID and full name
+agreement in §4.3. The presented certificate must match that registration:
 
 | Client certificate | Artifact field | Requirement |
 | --- | --- | --- |
@@ -747,10 +748,8 @@ The certificate that signed the proof must be the certificate the TL vouches for
    token's `ansName` host (case-insensitive). No URI SAN fails closed. Verifiers MAY require full
    ANSName equality; the two are equal by construction for conformant issuance, since the RA
    validates the URI SAN against the registration's ANSName before signing.
-3. **Receipt agreement.** When a receipt is presented, the sealed event in its leaf payload MUST
-   name the same agent as the status token: equal `ansName` — compared case-insensitively over
-   the **full** name, including the version segment when present — and equal agent identifier when both artifacts
-   carry one. A leaf naming no agent at all is invalid.
+3. **Receipt agreement.** When a receipt is presented, check that it and the token identify
+   the same registration under §4.3.
 4. **Peer pinning (optional).** A callee that only accepts known peers compares the authenticated
    ANSName host against its configured set.
 
