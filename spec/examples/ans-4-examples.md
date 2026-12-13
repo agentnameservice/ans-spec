@@ -83,7 +83,11 @@ leaf rather than appending a new one.
 | `payload.producer.signature` | RA's detached JWS over the inner event, retained for forensic purposes |
 | `signature` | TL's detached JWS attestation over the JCS-canonical `payload` |
 
-`merkleProof.path` holds log₂(`treeSize`) hashes (about 30 for a billion events, under 1KB). The JSON `merkleProof` and the binary COSE receipt at `GET /v1/agents/{agentId}/receipt` carry the same proof with identical verification semantics ([ANS-4 §5.2](../ans-4-transparency.md#52-receipts-status-tokens-checkpoints)).
+`merkleProof.path` holds log₂(`treeSize`) hashes (about 30 for a billion events, under 1KB).
+The badge proves inclusion of the selected event. The COSE receipt at `GET /v1/agents/{agentId}/receipt`
+proves inclusion of the latest sealed event. If the latest event is a historical `FAILED` renewal,
+the receipt proves that renewal while the badge proves the preceding eligible event. Verify each
+proof against its own leaf and checkpoint ([ANS-4 §5.2](../ans-4-transparency.md#52-receipts-status-tokens-checkpoints)).
 
 ## A.3 Revocation event — V2 TL format
 

@@ -17,8 +17,8 @@
           "type": "string"
         },
         "version": {
-          "description": "Semantic version of the agent",
-          "pattern": "^\\d+\\.\\d+\\.\\d+$",
+          "description": "Agent version as signed. Sealed events use both bare and v-prefixed versions.",
+          "pattern": "^v?\\d+\\.\\d+\\.\\d+$",
           "type": "string"
         }
       },
@@ -87,6 +87,7 @@
         "type": {
           "description": "Type of certificate",
           "enum": [
+            "X509-DV-CLIENT",
             "X509-DV-SERVER",
             "X509-EV-CLIENT",
             "X509-EV-SERVER",
@@ -213,11 +214,6 @@
         "agent",
         "raId",
         "timestamp"
-      ],
-      "anyOf": [
-        { "required": ["attestations", "issuedAt"] },
-        { "properties": { "eventType": { "enum": ["AGENT_REVOKED"] } }, "required": ["issuedAt"] },
-        { "properties": { "eventType": { "enum": ["AGENT_RENEWED"] } } }
       ],
       "type": "object"
     },

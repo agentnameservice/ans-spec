@@ -62,13 +62,16 @@ lines ([ANS-6 §4.5](ans-6-agent-authentication.md#45-root-keys)).
 
 The `TransparencyLog` contract is the protocol surface for ANS-4: append, per-object reads, and checkpointing.
 
-`append` is the write operation. The RA POSTs the raw inner-event body with its producer signature in the
-`X-Signature` header (a detached JWS; request bodies are capped at 256 KiB). The TL validates the signature
-against the producer-key registry (§6), wraps the event in a sealed envelope, sequences it into the next
-available log position — batching with other events arriving in the same window — and signs a checkpoint
-covering the new tree root as each batch seals. The append response is `200` with the assigned `logId`; the TL
-**dedupes by content hash**, so a retried submission of the exact same signed bytes lands on the same leaf
-rather than a duplicate. Receipts are retrieved afterward from the per-object receipt endpoints.
+`append` is the write operation. The RA POSTs the raw inner event (up to 256 KiB) with its
+detached JWS in the `X-Signature` header. After verifying the producer signature (§6), the TL
+MUST check for an already-sealed event by content hash before applying the admission rules for
+new events. An exact retry on the original ingest route returns `200` with the original append
+result, even when the sealed event lacks fields required for a new leaf.
+
+For a new event, the TL checks the admission rules for its route, wraps the accepted event in
+a sealed envelope and assigns it the next available log position. It signs a checkpoint covering
+the new root as each batch seals. The append response is `200` with the assigned `logId`.
+Receipts are available from the per-object receipt endpoints.
 
 The badge serves a sealed event with its inclusion proof and computed status. The audit history
 includes every event on the object's stream with its proof. The TL also serves a COSE receipt
@@ -150,7 +153,6 @@ proofs consume this; verifiers MUST check the token's expiry themselves.
 [ANS-1 §6.3](ans-1-registration.md#63-agent_renewed). The RA attests to the certificates in its
 committed state. The TL checks the event format and the certificate groups required by the
 registration. Once sealed, the snapshot replaces the preceding certificate evidence in full.
-A retry of an already-sealed event returns the original append result under §4.
 
 For an already-sealed renewal, `SUCCESS` and a complete snapshot establish eligibility.
 If `renewalStatus` is absent, the TL MAY use a complete snapshot only when it can establish
@@ -162,10 +164,12 @@ snapshot exists, the TL MUST NOT serve current certificate evidence or issue a s
 The audit history preserves every original envelope, including skipped renewals. Its inclusion
 proof identifies the original leaf once a checkpoint covers it.
 
-For an `ACTIVE` registration the TL computes status at read time from the selected snapshot's
-sealed `expiresAt` under [ANS-1 §7.3](ans-1-registration.md#73-expiry). It reports `EXPIRED`
-after that instant, `WARNING` within the warning window through that instant, and `ACTIVE`
-before the warning window.
+After `AGENT_REVOKED` seals, the TL MUST report `REVOKED`. For an active or deprecated
+registration, it MUST report `EXPIRED` once the read time is later than the selected snapshot's
+`expiresAt` ([ANS-1 §7.3](ans-1-registration.md#73-expiry)). Through that instant, a deprecated
+registration reports `DEPRECATED`. An active registration reports `WARNING` within the warning
+window and `ACTIVE` before it. A deprecation event without a certificate snapshot leaves the
+preceding eligible snapshot in effect.
 
 When issuing a status token, the TL MUST take both certificate lists from the same snapshot as
 the badge. Use the V2 arrays or the V1 `valid*Certs` arrays (falling back to the corresponding

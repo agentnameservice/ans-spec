@@ -42,9 +42,9 @@ ANS-6 does **not** specify:
 
 - **Caller / callee**: the agent initiating an HTTP request / the agent serving it. Matches the
   usage of [ANS-2 §4](ans-2-versioned-naming.md#4-mtls-with-identity-certificates).
-- **Badge**: the TL's JSON response for an agent's most recent sealed event
-  (`GET /v1/agents/{agentId}`, [ANS-4 §5](ans-4-transparency.md#5-public-verification-api)),
-  carrying the event, a Merkle inclusion proof, a computed `status`, and the TL's signature.
+- **Badge**: the TL's JSON response at `GET /v1/agents/{agentId}`. It carries the sealed event
+  selected under [ANS-4 §5.2](ans-4-transparency.md#52-receipts-status-tokens-checkpoints),
+  its TL signature and computed `status`, and an inclusion proof once a checkpoint covers the event.
 - **Receipt**: a COSE_Sign1 structure carrying an agent's sealed leaf, its RFC 9162 inclusion
   path, and the TL's signature over the leaf (§4.3). Proves *identity*: the agent's registration
   is in the log.
@@ -124,17 +124,19 @@ fingerprint arrays (§7.5), and its whole point is a request path free of per-re
 
 ### 4.1 Badge
 
-`GET /v1/agents/{agentId}` on the TL returns the badge. It contains the latest sealed event
-eligible under [ANS-4 §5.2](ans-4-transparency.md#52-receipts-status-tokens-checkpoints),
-wrapped in the TL envelope, with a Merkle inclusion proof (`merkleProof`), a `status` computed at
-query time, and the TL's signature over the payload. In a `schemaVersion: "V2"` envelope, the
-inner event carries `ansId`, `ansName`, `agent {host, name, version, providerId}`, and
-`attestations` with certificate **arrays**. A worked response lives at [ANS-4 example
+`GET /v1/agents/{agentId}` on the TL returns the sealed event selected under
+[ANS-4 §5.2](ans-4-transparency.md#52-receipts-status-tokens-checkpoints), the TL's signature
+over the payload, and a `status` computed at query time. The badge includes a Merkle inclusion
+proof (`merkleProof`) once a checkpoint covers that event. A V2 agent event carries `ansId`,
+`ansName`, and `agent`. When present, V2 certificate lists are arrays under `attestations`.
+A worked response lives at [ANS-4 example
 A.2](examples/ans-4-examples.md#a2-tl-badge-response); the machine-readable schema is
 [`api/tl-response-schema-v2.json`](../api/tl-response-schema-v2.json).
 
 The paths below use V2. For a V1 badge, read the corresponding `validServerCerts[]` and
 `validIdentityCerts[]` arrays, using the singleton for a group if its array is absent.
+Sealed events can carry either `v1.0.0` or `1.0.0` in `agent.version`. Verify the signed
+payload with the version spelling it contains.
 
 | Value | Path |
 | --- | --- |
@@ -296,8 +298,8 @@ header carries `1` (alg) = `-7`, `4` (kid) as in §4.3, and `3` (content type) =
 
 Each cert entry is itself an integer-keyed map: `1` = fingerprint — the 32-byte raw SHA-256 as a
 CBOR byte string (decoders SHOULD also accept the `SHA256:<hex>` text form) — and `2` =
-certificate type, drawn from the `CertificateExtended.type` enum of the V2 schema (e.g.
-`X509-OV-CLIENT`, `X509-DV-SERVER`). The type is informational: verification decisions compare
+the certificate type from the selected snapshot (e.g. `X509-DV-CLIENT`, `X509-OV-CLIENT`,
+`X509-DV-SERVER`). The type is informational: verification decisions compare
 fingerprints, never types, and consumers SHOULD compare the type case-insensitively (the badge
 JSON enum is uppercase; implementations have emitted lowercase in the CBOR form). A token lists
 the still-valid fingerprints in the current certificate snapshot, including both certificates

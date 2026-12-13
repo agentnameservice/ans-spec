@@ -74,31 +74,16 @@ paths:
       requestBody:
         required: true
         description: &agentEventBody |
-          JCS-canonicalized inner producer event (≤ 256 KiB). The request
-          schema applies to new events. An exact retry of an already sealed
-          event, including a historical renewal, returns its original append
-          result under ANS-4 §4.
+          JCS-canonicalized inner producer event (≤ 256 KiB). After producer
+          authentication, an exact retry on the original route returns the
+          existing append result. Before appending a new leaf, the TL MUST
+          validate it against `NewV1AgentEvent` on V1 or `NewV2AgentEvent` on
+          V2. For a renewal it also checks the registration's required
+          certificate groups (ANS-4 §§4 and 5.2).
         content:
           application/json:
             schema:
-              allOf:
-                - $ref: '#/components/schemas/V1AgentEvent'
-                - oneOf:
-                    - $ref: '#/components/schemas/NonRenewalEvent'
-                    - allOf:
-                        - $ref: '#/components/schemas/NewRenewal'
-                        - properties:
-                            attestations:
-                              required: [serverCert, validServerCerts]
-                              properties:
-                                validServerCerts: { $ref: '#/components/schemas/RenewalCertificateList' }
-                                validIdentityCerts: { $ref: '#/components/schemas/RenewalCertificateList' }
-                              oneOf:
-                                - required: [identityCert, validIdentityCerts]
-                                - not:
-                                    anyOf:
-                                      - required: [identityCert]
-                                      - required: [validIdentityCerts]
+              $ref: '#/components/schemas/V1AgentEvent'
       responses: &agentEventResponses
         '200':
           description: |
@@ -140,18 +125,7 @@ paths:
         content:
           application/json:
             schema:
-              allOf:
-                - $ref: './tl-response-schema-v2.json#/definitions/Event'
-                - oneOf:
-                    - $ref: '#/components/schemas/NonRenewalEvent'
-                    - allOf:
-                        - $ref: '#/components/schemas/NewRenewal'
-                        - properties:
-                            attestations:
-                              required: [serverCerts]
-                              properties:
-                                serverCerts: { $ref: '#/components/schemas/RenewalCertificateList' }
-                                identityCerts: { $ref: '#/components/schemas/RenewalCertificateList' }
+              $ref: './tl-response-schema-v2.json#/definitions/Event'
       responses: *agentEventResponses
 
   # ──────────────────────────────────────────────────────────────
@@ -1026,9 +1000,7 @@ components:
       properties:
         ansId:      { type: string, format: uuid }
         ansName:    { type: string, example: "ans://v1.0.0.agent.example.com" }
-        eventType:
-          type: string
-          enum: [AGENT_REGISTERED, AGENT_RENEWED, AGENT_DEPRECATED, AGENT_REVOKED]
+        eventType:  { $ref: './tl-response-schema-v2.json#/definitions/Event/properties/eventType' }
         raId:       { type: string, example: "ans-ra-local" }
         issuedAt:   { type: string, format: date-time }
         expiresAt:  { type: string, format: date-time }
@@ -1050,9 +1022,51 @@ components:
               type: array
               items: { $ref: './tl-response-schema-v2.json#/definitions/CertificateExtended' }
 
-    NonRenewalEvent:
-      properties:
-        eventType: { type: string, enum: [AGENT_REGISTERED, AGENT_DEPRECATED, AGENT_REVOKED] }
+    NewV1AgentEvent:
+      description: Admission requirements for a new leaf on the V1 agent route.
+      allOf:
+        - $ref: '#/components/schemas/V1AgentEvent'
+        - oneOf:
+            - properties:
+                eventType: { type: string, enum: [AGENT_REGISTERED, AGENT_DEPRECATED, AGENT_REVOKED] }
+            - allOf:
+                - $ref: '#/components/schemas/NewRenewal'
+                - properties:
+                    attestations:
+                      required: [serverCert, validServerCerts]
+                      properties:
+                        validServerCerts: { $ref: '#/components/schemas/RenewalCertificateList' }
+                        validIdentityCerts: { $ref: '#/components/schemas/RenewalCertificateList' }
+                      oneOf:
+                        - required: [identityCert, validIdentityCerts]
+                        - not:
+                            anyOf:
+                              - required: [identityCert]
+                              - required: [validIdentityCerts]
+
+    NewV2AgentEvent:
+      description: Admission requirements for a new leaf on the V2 agent route.
+      allOf:
+        - $ref: './tl-response-schema-v2.json#/definitions/Event'
+        - required: [issuedAt]
+          properties:
+            agent:
+              properties:
+                version: { type: string, pattern: '^\d+\.\d+\.\d+$' }
+          oneOf:
+            - required: [attestations]
+              properties:
+                eventType: { type: string, enum: [AGENT_REGISTERED, AGENT_DEPRECATED] }
+            - properties:
+                eventType: { type: string, enum: [AGENT_REVOKED] }
+            - allOf:
+                - $ref: '#/components/schemas/NewRenewal'
+                - properties:
+                    attestations:
+                      required: [serverCerts]
+                      properties:
+                        serverCerts: { $ref: '#/components/schemas/RenewalCertificateList' }
+                        identityCerts: { $ref: '#/components/schemas/RenewalCertificateList' }
 
     NewRenewal:
       description: |
@@ -1116,12 +1130,7 @@ components:
                   properties:
                     event:
                       oneOf:
-                        - type: object
-                          required: [ansId, ansName, eventType, timestamp, raId, agent]
-                          properties:
-                            eventType: { $ref: './tl-response-schema-v2.json#/definitions/Event/properties/eventType' }
-                            renewalStatus: { $ref: './tl-response-schema-v2.json#/definitions/Event/properties/renewalStatus' }
-                            attestations: { $ref: './tl-response-schema-v2.json#/definitions/Attestations' }
+                        - $ref: './tl-response-schema-v2.json#/definitions/Event'
                         - $ref: '#/components/schemas/IdentityProducerEvent'
       properties:
         merkleProof:
