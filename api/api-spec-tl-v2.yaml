@@ -8,6 +8,10 @@ info:
     original format of earlier entries. Badge and audit reads identify the
     format of each entry in `schemaVersion`. Verified Identity events use V2.
 
+    A new registration carries `issuedAt` and the activation evidence in
+    ANS-1 §6.1. An exact retry returns the original entry, including when
+    an earlier registration was sealed without that evidence.
+
 servers:
   - url: http://localhost:18081
     description: local dev (quickstart)
@@ -991,42 +995,44 @@ components:
   schemas:
     # ── Ingest ─────────────────────────────────────────────────
     ProducerEventV1:
-      allOf:
-        - $ref: '#/components/schemas/HistoricalAgentEvent'
-        - type: object
-          properties:
-            eventType: { type: string, enum: [AGENT_REGISTERED, AGENT_RENEWED, AGENT_REVOKED, AGENT_DEPRECATED, AGENT_REGISTRATION, DOMAIN_VALIDATION, AGENT_ACTIVE, AGENT_REVOCATION] }
-    ProducerEventV2:
-      allOf:
-        - $ref: '#/components/schemas/HistoricalAgentEvent'
-        - type: object
-          properties:
-            eventType: { type: string, enum: [AGENT_REGISTERED, AGENT_RENEWED, AGENT_REVOKED, AGENT_DEPRECATED, AGENT_UPDATED] }
-    HistoricalAgentEvent:
       type: object
       description: |
-        The canonical inner-event shape an RA POSTs. Must be
-        JCS-canonicalized when signed; the server validates the
-        signature over the raw request body and re-canonicalizes.
+        V1 agent event. DNS records are keyed by name. Each certificate
+        family has a single certificate and may include a rotation list.
       required: [ansId, ansName, eventType, timestamp, raId, agent]
       properties:
         ansId:      { type: string, format: uuid }
         ansName:    { type: string, example: "ans://v1.0.0.agent.example.com" }
         eventType:
           type: string
+          enum: [AGENT_REGISTERED, AGENT_RENEWED, AGENT_REVOKED, AGENT_DEPRECATED, AGENT_REGISTRATION, DOMAIN_VALIDATION, AGENT_ACTIVE, AGENT_REVOCATION]
         raId:       { type: string, example: "ans-ra-local" }
         issuedAt:   { type: string, format: date-time }
+        expiresAt:  { type: string, format: date-time }
         timestamp:  { type: string, format: date-time }
-        agent:
-          type: object
-          required: [host, version]
-          properties:
-            host:    { type: string }
-            name:    { type: string }
-            version: { type: string }
+        renewalStatus: { $ref: './tl-response-schema-v2.json#/definitions/Event/properties/renewalStatus' }
+        agent: { $ref: './tl-response-schema-v2.json#/definitions/Agent' }
         attestations:
           type: object
-          description: Event-type specific attestation payload.
+          not:
+            anyOf:
+              - required: [identityCerts]
+              - required: [serverCerts]
+          properties:
+            dnsRecordsProvisioned:
+              type: object
+              additionalProperties: { type: string }
+            identityCert: { $ref: './tl-response-schema-v2.json#/definitions/CertificateExtended' }
+            serverCert: { $ref: './tl-response-schema-v2.json#/definitions/CertificateExtended' }
+            validIdentityCerts:
+              type: array
+              items: { $ref: './tl-response-schema-v2.json#/definitions/CertificateExtended' }
+            validServerCerts:
+              type: array
+              items: { $ref: './tl-response-schema-v2.json#/definitions/CertificateExtended' }
+
+    ProducerEventV2:
+      $ref: './tl-response-schema-v2.json#/definitions/Event'
 
     AppendResponse:
       type: object
@@ -1053,12 +1059,37 @@ components:
       required: [payload, schemaVersion, signature, status, merkleProof]
       oneOf:
         - properties:
-            schemaVersion: { type: string, enum: [V1, V2] }
-            payload: { $ref: '#/components/schemas/HistoricalLogPayload' }
+            schemaVersion: { type: string, enum: [V1] }
+            payload:
+              properties:
+                producer:
+                  properties:
+                    event: { $ref: '#/components/schemas/ProducerEventV1' }
+        - properties:
+            schemaVersion: { type: string, enum: [V2] }
+            payload:
+              properties:
+                producer:
+                  properties:
+                    event:
+                      oneOf:
+                        - $ref: '#/components/schemas/ProducerEventV2'
+                        - $ref: '#/components/schemas/IdentityProducerEvent'
         - properties:
             schemaVersion: { type: string, enum: [V3] }
             payload: { $ref: './tl-response-schema-v3.json#/definitions/Payload' }
       properties:
+        payload:
+          type: object
+          required: [logId, producer]
+          properties:
+            logId: { type: string, format: uuid }
+            producer:
+              type: object
+              required: [event, keyId, signature]
+              properties:
+                keyId: { type: string }
+                signature: { type: string }
         merkleProof:
           $ref: '#/components/schemas/MerkleProof'
         signature:     { type: string, description: "TL attestation (detached JWS)" }
@@ -1112,23 +1143,6 @@ components:
           description: |
             Identity badges only — the sealed proof event keys[] is
             quoted from. Omitted when the identity is REVOKED.
-
-    HistoricalLogPayload:
-      type: object
-      required: [logId, producer]
-      properties:
-        logId: { type: string, format: uuid }
-        producer:
-          type: object
-          required: [event, keyId, signature]
-          properties:
-            event:
-              description: A versioned agent event, or a Verified Identity event for V2 identity entries.
-              anyOf:
-                - $ref: '#/components/schemas/HistoricalAgentEvent'
-                - $ref: '#/components/schemas/IdentityProducerEvent'
-            keyId: { type: string }
-            signature: { type: string }
 
     TransparencyLogAudit:
       type: object

@@ -270,8 +270,8 @@ A receipt never goes stale — the tree is append-only, so a valid inclusion pro
 forever. It also never proves liveness: a receipt for a since-revoked agent still verifies.
 Always pair it with a status token or badge status check (§11.2). When a verifier uses a
 receipt with a status token, both MUST verify under the same trusted TL. The receipt
-event's `ansId` MUST match the token's `agentId`, and the full `ansName` MUST agree,
-including any version prefix.
+event's `ansId` MUST match the token's `agentId`. Compare the full `ansName`, including
+any version prefix, with DNS labels compared case-insensitively. Reject a mismatch.
 
 ### 4.4 Status token
 

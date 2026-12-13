@@ -83,6 +83,11 @@ The same public badge and audit URLs can return entries of different versions. R
 the format of each entry before interpreting its fields. A reader that cannot interpret the format
 MUST NOT use the entry to authorize a peer.
 
+For V1 entries, DNS records are keyed by name and each certificate role has a single
+certificate field with an optional rotation list. V2 uses arrays for DNS records and for
+each certificate role. Historical entries can omit fields required at activation today.
+A TL serves these entries as signed, and an exact retry returns the original entry.
+
 The V3 schema describes what a signed entry can carry. ANS-1 and ANS-2 determine which names
 and credentials a Registration Authority may admit. The TL MUST check that the event's
 `ansName` agrees with its host and registration version, when present, and that later events
