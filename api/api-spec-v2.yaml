@@ -1688,6 +1688,13 @@ components:
           type: string
           maxLength: 253
           example: myagent.example.com
+        discoveryProfiles:
+          type: array
+          description: |
+            DNS discovery profiles from ANS-3 section 6.1. An omitted or empty
+            list selects ANS_DNSAID. Repeating a profile selects it once.
+          items: { type: string }
+          example: [ANS_TXT]
         endpoints:
           type: array
           minItems: 1

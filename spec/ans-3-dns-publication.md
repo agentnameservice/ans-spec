@@ -244,10 +244,8 @@ The RA composes `dnsRecordsProvisioned[]` by walking the registry:
    sole-`ANS_DNSAID` registrations.
 
 **Validation.** Each `discoveryProfiles` element MUST be a valid `DiscoveryProfile`; an unrecognized
-value is rejected at the API boundary with `422 INVALID_DISCOVERY_PROFILE`. Duplicate elements are
-deduped (first occurrence wins) and an empty array normalizes to the default — the OpenAPI
-`minItems: 1` and `uniqueItems: true` are the canonical client contract, which the server normalizes
-rather than rejecting. The wired registry and the valid `DiscoveryProfile` enum MUST be identical;
+value is rejected at the API boundary with `422 INVALID_DISCOVERY_PROFILE`. Repeating a
+profile selects it once. An empty array selects the default. The wired registry and the valid `DiscoveryProfile` enum MUST be identical;
 the RA asserts this coherence at server start and refuses to start on drift.
 
 ## 7. DNS verification modes
