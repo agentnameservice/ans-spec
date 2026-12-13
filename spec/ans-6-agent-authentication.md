@@ -88,7 +88,8 @@ The SCITT tier is RECOMMENDED for new implementations: a verifier holding the TL
 (§4.5, fetched once and cached) verifies peers with no DNS lookup and no TL query in the request
 path. The only recurring network dependency is each agent refreshing its **own** status token in
 the background (§4.6). The badge tier remains fully supported and is sufficient where online TL
-queries are acceptable. A deployment using Method A may fall back to the badge tier when its requirements are met (§9).
+queries are acceptable. A caller can verify the server with either tier (§5). A callee can
+verify an mTLS caller with either tier (§6). Verifying a DPoP caller requires a status token (§7).
 
 ### 3.3 Possession-proof methods
 
@@ -290,11 +291,12 @@ header carries `1` (alg) = `-7`, `4` (kid) as in §4.3, and `3` (content type) =
 | 7 | `validServerCerts` | array of cert entries |
 | 8 | `metadataHashes` | map: protocol → `SHA256:...` |
 
-Each certificate entry is a CBOR map. Key 1 is the SHA-256 fingerprint of the full DER leaf,
-encoded as `SHA256:` followed by 64 lowercase hex digits. Verifiers also accept the 32-byte
-CBOR byte string in older tokens. Key 2 is the certificate type (for example, `X509-EXTERNAL`
-for an imported Identity Certificate). The type describes the credential. Authentication
-requires a fingerprint match in the correct role (§5–§7).
+Each certificate entry is a CBOR map. Key 1 carries the SHA-256 digest of the full
+DER-encoded leaf certificate. The TL MUST encode it as a CBOR text string: `SHA256:`
+followed by 64 lowercase hexadecimal digits. Verifiers MUST accept that text form and the
+32-byte CBOR byte string containing the same digest. In either form, the digest must match
+the presented leaf in the list for its role (§5–§7). Key 2 describes the certificate type,
+such as `X509-EXTERNAL` for an imported Identity Certificate.
 
 A token can list more than one valid certificate during rotation. An empty or absent list
 authorizes none for that role. `metadataHashes` lets a verifier check the integrity of a fetched
@@ -326,8 +328,8 @@ Input: tokenBytes, trusted key set, clock-skew tolerance (≤ 10 minutes)
 
 The TL returns `410 Gone` for an `EXPIRED` or `REVOKED` registration. A verifier MUST reject
 that registration. An expired registration can become eligible again after publication of a
-valid replacement. Registration revocation is permanent. A `501` means status tokens are
-unavailable at that TL. Method A can use the badge tier when its requirements are met.
+valid replacement. Registration revocation is permanent. A `501` means that TL does not
+issue status tokens. See §9.4 for when a badge can establish the peer's identity.
 
 ### 4.5 Root keys
 
@@ -685,13 +687,14 @@ The callee MUST verify all of the following before processing the request.
 2. Require the claims for the selected profile revision (§7.12). Verify the JWS signature
    with the P-256 key common to the JWK and the leaf.
 3. Match `htm` to the request method and `htu` to the normalized external target (§7.3, §7.7).
-   Verify `ans_content_digest` against the whole request content, including empty content
-   (§7.13). Enforce the access-token binding when present (§7.8).
+   Enforce the access-token binding when present (§7.8).
 4. Require `iat` to be within the callee's freshness window in either direction (default
    120 seconds). Require a nonempty `jti` within the size limit.
 5. Verify the status token, the receipt where required, and the registration and certificate
    bindings for this revision (§7.5).
-6. Once the other checks succeed, accept the proof only if its `jti` can be consumed exactly
+6. Once the caller's registration and signing certificate have been verified, hash the request
+   content and compare it with `ans_content_digest`, including for empty content (§7.13).
+7. Once the other checks succeed, accept the proof only if its `jti` can be consumed exactly
    once (§7.6). Two concurrent presentations cannot both authorize a request.
 
 ### 7.5 Binding to the ANS identity
@@ -703,13 +706,6 @@ itself must be within its validity period (`notBefore ≤ now ≤ notAfter`). A 
 under the same trusted TL and identify the same registration and full ANSName as the token. Compare
 any independently expected peer against that verified identity.
 
-**Revision 2.** The signed `ans_agent_id` MUST identify the same UUID as the token's `agentId`.
-Verify `ans_status_digest` against the token presented with this request. Together these
-claims state which registration the caller is using and bind the proof to that particular
-statement of its status. Replacing the evidence with another registration's token must fail
-even if it lists the same leaf. Replacing it with another token for the same registration
-also requires a new proof.
-
 Derive the registered FQDN from the verified ANSName under ANS-2. A DNS SAN of the leaf MUST
 cover that FQDN. When a receipt is supplied, its registered host MUST also agree. Apply
 the ANS URI consistency check in §6.1 if an ANS URI is present. The leaf MUST meet the
@@ -718,6 +714,13 @@ Method B signing-purpose rules in
 leaf can establish possession without the TLS `clientAuth` EKU. The TL's signed credential
 binding supplies ANS trust; the relying party does not need to build the issuer's chain or
 query its revocation service to verify the proof.
+
+**Revision 2.** The signed `ans_agent_id` MUST identify the same UUID as the token's `agentId`.
+Verify `ans_status_digest` against the token presented with this request. Together these
+claims state which registration the caller is using and bind the proof to that particular
+statement of its status. Replacing the evidence with another registration's token must fail
+even if it lists the same leaf. Replacing it with another token for the same registration
+also requires a new proof.
 
 **Revision 1.** A legacy proof requires an Identity Certificate bearing the registration's
 ANS URI SAN. A callee accepting legacy proofs under this specification MUST check the full ANSName
@@ -904,8 +907,9 @@ middlebox produced. Deployments MUST NOT transform request content on Method-B e
 content analogue of §7.3's query-string rule. Changing transfer framing while preserving the
 content octets does not change the digest.
 
-Enforce the deployment's content-size limit. The callee may compute the digest as content
-arrives. It MUST finish the comparison before consuming the `jti` or acting on the request.
+Enforce the deployment's content-size limit. After the caller's registration and signing
+certificate pass the §7.5 checks, the callee may stream the content through the hash. It MUST
+finish the comparison before consuming the `jti` or acting on the request.
 
 [RFC 9530](https://www.rfc-editor.org/rfc/rfc9530) `Content-Digest` MAY be emitted alongside
 for diagnostics and generic tooling, but a verifier MUST NOT accept the header in place of the
@@ -1006,22 +1010,26 @@ the composed exposure in mind.
 
 ### 9.3 Receipt unavailable (SCITT tier)
 
-Receipts never expire (§4.3), so a cached receipt remains valid; a `503` from the receipt
-endpoint (checkpoint pending) is retried per `Retry-After`. When a required receipt is missing,
-Method A may use a configured badge tier. Method B applies §7.1 and rejects missing required evidence.
+A cached receipt remains valid (§4.3). A `503` from the receipt endpoint means the checkpoint is
+pending. Retry after the interval in `Retry-After`. If the server's receipt is missing, the caller
+can verify the server with a badge (§5.1). For a missing caller receipt, a callee can use §6.2 for
+mTLS. With DPoP the callee rejects the request unless it accepts proofs without a receipt under §7.1.
 
 ### 9.4 Status token unavailable or expired (SCITT tier)
 
 | Policy | Behavior | Trade-off |
 | --- | --- | --- |
-| Fall back to badge where the selected method permits it | Live TL status check | Reintroduces the online query |
+| Fall back to a badge under §5.1 or §6.2 | Live TL status check | Reintroduces the online query |
 | Grace window | Accept a recently-expired token within a bounded grace (e.g. ≤ 1× TTL) | Extends the revocation-latency bound by the grace |
 | Fail closed | Reject | Secure; reduces availability |
 
 A `410 Gone` from the status-token endpoint reports current ineligibility. A verifier MUST NOT
 cache it as permanent revocation. It may request fresh evidence after recovery. Reject it
-for this request (§4.4). A `501` means the TL has no status tokens. Only Method A can use the
-badge tier, under the conditions in §6.2.
+for this request (§4.4). A `501` means the TL has no status tokens.
+
+A caller can use a badge to verify the server (§5.1), whether the caller presents mTLS or DPoP.
+To verify an mTLS caller, the callee can use a badge for its configured peer registration (§6.2).
+To verify a DPoP caller, the callee needs that caller's status token (§7.5).
 
 ### 9.5 Unknown signing key (SCITT tier)
 
@@ -1042,13 +1050,13 @@ both artifacts are public and can accompany two presentations of the same proof.
 1. **Status token** — signature, `exp`, fingerprint arrays (offline).
 2. **Cached receipt** — inclusion proof (offline; proves registration, not liveness — pair with
    whichever status source is available).
-3. **Badge** — live TL query.
+3. **Badge** — live TL query for server verification (§5.1) or mTLS caller verification (§6.2).
 4. **Fail closed.**
 
 Fallbacks apply to *missing or stale* evidence. Evidence that is present and **fails** — a bad
 Merkle proof, a forged signature, a fingerprint mismatch, an ineligible status — is a rejection, not
 a trigger to try a weaker tier. Absence is not always innocent either: where the topology lets an
-intermediary remove headers — Method B's operating premise — a missing SCITT artifact on a `DPoP`
+intermediary remove headers — Method B's operating premise — a missing required SCITT artifact on a `DPoP`
 request is a rejection (§7.11, §10), not a fallback trigger. §9.5's reasoning applies: that is
 a configuration or tampering problem, not an evidence problem.
 
@@ -1090,6 +1098,8 @@ suite MUST include the §7.2 negative cases — a library-added `kid`, a multi-e
 - With mTLS, a TLS client leaf covering both registered hosts authenticates only for the
   selected registration that lists it. An untrusted issuer, a server-only EKU, or stale
   evidence on a resumed connection fails.
+- A certificate matches a status-token entry in its role under either fingerprint encoding
+  in §4.4. A fingerprint listed only in the other role cannot authenticate the certificate.
 - A missing, malformed, or mismatched `ans_content_digest` rejects, including content added to
   an empty request or removed from a request with content.
 - The empty-content digest verifies for an empty request; changing transfer framing alone

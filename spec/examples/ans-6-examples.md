@@ -82,8 +82,9 @@ COSE_Sign1 [CBOR tag 18]
 └── Signature: 64 bytes, ECDSA P-256, IEEE P1363
 ```
 
-Key 6 carrying two fingerprints is what makes certificate rotation seamless in the SCITT tier: a
-verifier matches the presented certificate against **any** entry.
+The fingerprints above are abbreviated. A log writes the full 64 hex digits after `SHA256:`.
+During the overlap, either certificate listed at key 6 can authenticate a caller. The
+certificate listed only at key 7 can authenticate the server.
 
 ## A.4 Root-keys line
 

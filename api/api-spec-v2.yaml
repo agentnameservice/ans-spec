@@ -310,11 +310,12 @@ paths:
                 properties:
                   validationId:
                     type: string
+                    minLength: 1
                   domain:
                     type: string
                     format: hostname
                   challenge:
-                    $ref: '#/components/schemas/ChallengeInfo'
+                    $ref: '#/components/schemas/DomainValidationChallenge'
         '401':
           description: Authentication required
         '403':
@@ -351,6 +352,7 @@ paths:
               properties:
                 validationId:
                   type: string
+                  minLength: 1
       responses:
         '200':
           description: Standalone challenge completed. A retry returns the original proof deadline.
@@ -1517,7 +1519,11 @@ components:
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/ErrorResponse'
+            allOf:
+              - $ref: '#/components/schemas/ErrorResponse'
+              - properties:
+                  code:
+                    enum: [DOMAIN_VALIDATION_REQUIRED]
 
   parameters:
     AgentIdPath:
@@ -1934,6 +1940,38 @@ components:
         estimatedTimeMinutes:
           type: integer
 
+    DomainValidationChallenge:
+      description: |
+        For DNS validation, publish the TXT record in dnsRecord. For HTTP validation,
+        serve keyAuthorization at httpPath on the challenge domain, or serve token
+        there when the challenge has no keyAuthorization.
+      allOf:
+        - $ref: '#/components/schemas/ChallengeInfo'
+        - type: object
+          required: [type]
+          oneOf:
+            - required: [dnsRecord]
+              properties:
+                type:
+                  enum: [DNS_01]
+                dnsRecord:
+                  type: object
+                  required: [name, type, value]
+                  properties:
+                    name: { type: string, minLength: 1 }
+                    type: { type: string, enum: [TXT] }
+                    value: { type: string, minLength: 1 }
+            - required: [httpPath]
+              properties:
+                type:
+                  enum: [HTTP_01]
+                httpPath: { type: string, pattern: '^/' }
+                keyAuthorization: { type: string, minLength: 1 }
+                token: { type: string, minLength: 1 }
+              anyOf:
+                - required: [keyAuthorization]
+                - required: [token]
+
     ChallengeInfo:
       type: object
       properties:
@@ -2292,6 +2330,22 @@ components:
         - status
         - code
         - message
+      anyOf:
+        - properties:
+            code:
+              not:
+                enum: [DOMAIN_VALIDATION_REQUIRED]
+        - required: [details]
+          properties:
+            details:
+              type: object
+              required: [validationUrl]
+              properties:
+                validationUrl:
+                  type: string
+                  minLength: 1
+                  format: uri-reference
+                  description: The domain-validation endpoint for this registration.
 
     DnsVerificationError:
       type: object
