@@ -180,9 +180,8 @@ paths:
         submitted information, then interacts with the CA to issue certificates
         or validates provided (BYOC) server certificates.
 
-        The request MUST include an identity CSR. The request can optionally
-        include a server CSR (for RA-issued server cert) or a BYOC server
-        certificate with its chain.
+        Supply either a server CSR or a server certificate. The owner may also
+        submit an identity CSR to request an Identity Certificate.
       operationId: registerAgent
       requestBody:
         description: Agent registration request
@@ -1521,6 +1520,13 @@ components:
           type: string
           maxLength: 253
           example: myagent.example.com
+        discoveryProfiles:
+          type: array
+          description: |
+            DNS discovery profiles from ANS-3 section 6.1. An omitted or empty
+            list selects ANS_DNSAID. Repeating a profile selects it once.
+          items: { type: string }
+          example: [ANS_TXT]
         endpoints:
           type: array
           minItems: 1
