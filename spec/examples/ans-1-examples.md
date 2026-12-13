@@ -49,6 +49,12 @@ It can serve HTTPS and sign Method B proofs. The owner did not request TLS clien
         "data": "v=ans1; p=a2a; mode=direct; url=wss://support.example.com/a2a"
       },
       {
+        "name": "support.example.com",
+        "type": "HTTPS",
+        "data": "1 . alpn=h2",
+        "dnssecVerified": true
+      },
+      {
         "name": "_ans-badge.support.example.com",
         "type": "TXT",
         "data": "v=ans-badge1; url=https://transparency.ra.ansregistry.com/v1/agents/550e8400-e29b-41d4-a716-446655440000"
@@ -91,6 +97,7 @@ The owner submits the same leaf in the two certificate fields of `POST /v2/ans/a
   "agentDisplayName": "Acme Support Agent",
   "agentDescription": "Customer support agent.",
   "agentHost": "support.example.com",
+  "discoveryProfiles": ["ANS_TXT"],
   "endpoints": [
     {
       "protocol": "A2A",

@@ -1,10 +1,7 @@
 # Discovery profile: `ANS_TXT`
 
-Status: DRAFT v1.0
 Profile: ANS_TXT (the original `_ans` TXT family)
 Core: [ANS-3: DNS Publication](../ans-3-dns-publication.md)
-Version: 0.2.0
-Date: 2026-12-10
 Audience: implementers building an ANS-conformant Registration Authority
 
 `ANS_TXT` is the original `_ans` TXT family — **opt-in** on the V2 lane (the default is
@@ -77,8 +74,8 @@ One `_ans` TXT row is emitted per endpoint, in endpoint order; the HTTPS RR is e
 | `_ans-badge` TXT (family) | Yes | ANS-3 §6.3 |
 | `_{port}._tcp.{fqdn}` TLSA (family) | No | ANS-3 §6.3; verify-side enforces a match only when the zone is DNSSEC-validated |
 
-Every emitted record carries TTL `3600`. The composed set is sealed verbatim into the
-`AGENT_REGISTERED` attestation's `dnsRecordsProvisioned[]`
+Every emitted record carries TTL `3600`. The `AGENT_REGISTERED` attestation records the
+composed set in `dnsRecordsProvisioned`
 ([ANS-3 §3](../ans-3-dns-publication.md#3-record-set-and-child-label-structure)). When the resolved
 set also includes `ANS_DNSAID`, the `_ans` TXT rows keep `Required=true` and carry the operator's
 required signal for the transition union, while the sibling SVCB rows ride along as `Required=false`
@@ -143,6 +140,7 @@ _ans-badge.agent.example.com.  3600 IN TXT   "v=ans-badge1; version=v1.0.0; url=
 _443._tcp.agent.example.com.   3600 IN TLSA  3 0 1 {server-cert-sha256}
 ```
 
-The sealed `dnsRecordsProvisioned[]` entries carry the same `{name, type, value, purpose, required,
-ttl}` shape the operator publishes; `purpose` is `DISCOVERY` for the `_ans` TXT and HTTPS RR, `BADGE`
-for `_ans-badge`, and `CERTIFICATE_BINDING` for the TLSA.
+The management API gives the operator each record's `name`, `type`, `value`, `purpose`,
+`required` flag and `ttl`. In a V2 or V3 sealed event, each `dnsRecordsProvisioned` entry
+contains the record's `name`, `type` and `data`. A TLSA, SVCB or HTTPS entry can also carry
+`dnssecVerified` as described in [ANS-3 §4](../ans-3-dns-publication.md#4-activation-validations).

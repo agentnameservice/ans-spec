@@ -16,6 +16,8 @@ _ans-badge.agent.example.com. IN TXT "v=ans-badge1; url=https://transparency-log
 A verifier expecting `ans://agent.example.com` selects the second locator. It verifies the
 badge for `019be7f3-5720-77c9-9672-adae3394502f`, including the signed name and the certificate
 for the relevant role. If that registration is revoked, the first badge cannot take its place.
+A caller that knows only the host can authenticate it when the first badge passes and the
+second is unreachable. The caller still cannot tell which registration served the connection.
 
 Both registrations can authorize the same wildcard leaf. A callee configured to accept the
 second registration over mTLS fetches its badge, checks the ID

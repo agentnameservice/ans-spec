@@ -1,9 +1,6 @@
 # ANS-6: Agent-to-Agent Authentication
 
-Status: DRAFT v1.0
 Spec: ANS-6 (Agent-to-Agent Authentication)
-Version: 0.3.0
-Date: 2026-12-10
 Audience: implementers building ANS-aware agent runtimes and SDKs (caller and callee sides), and operators deploying agent-to-agent authentication
 
 ## 1. Scope
@@ -156,7 +153,7 @@ Status values and their connection semantics:
 | --- | --- | --- |
 | `ACTIVE` | Registered and in good standing | Yes |
 | `WARNING` | Certificate expires soon (RA-configured window) | Yes |
-| `DEPRECATED` | The AHP has marked this registration for retirement | Yes, with a migration signal |
+| `DEPRECATED` | Move to another registration when possible ([ANS-1 §4.4](ans-1-registration.md#44-the-state-machine)) | Yes |
 | `EXPIRED` | A required certificate group has lapsed or the last server binding was retired | No. Replacement can restore eligibility |
 | `REVOKED` | Registration explicitly revoked (terminal) | No |
 
@@ -270,7 +267,10 @@ Input: receiptBytes, trusted key set (from /root-keys)
 
 A receipt never goes stale — the tree is append-only, so a valid inclusion proof is valid
 forever. It also never proves liveness: a receipt for a since-revoked agent still verifies.
-Always pair it with a status token or badge status check (§11.2).
+Always pair it with a status token or badge status check (§11.2). When a verifier uses a
+receipt with a status token, both MUST verify under the same trusted TL. The receipt
+event's `ansId` MUST match the token's `agentId`. Compare the full `ansName`, including
+any version prefix, with DNS labels compared case-insensitively. Reject a mismatch.
 
 ### 4.4 Status token
 
@@ -509,10 +509,9 @@ sequenceDiagram
 5. **Bind to the connection.** The Server Certificate's fingerprint must equal some
    `validServerCerts` entry; the receipt event's `agent.host` must equal the host the caller
    resolved and dialed, and the certificate must pass standard hostname verification against that
-   same requested name (§5.1 step 4 — the artifacts alone cannot supply this anchor); the receipt
-   and status token must come from the same trusted TL and agree on the registration ID and
-   full ANSName. An independently expected registration must also match. Optionally compare
-   `metadataHashes` against a fetched Agent Card.
+   same requested name (§5.1 step 4). Check that the receipt and token identify the same
+   registration under §4.3. If the caller expected a specific registration, its name or ID MUST match
+   the verified evidence (§8.1). Optionally compare `metadataHashes` against a fetched Agent Card.
 
 ### 5.3 DANE/TLSA (optional, both tiers)
 
@@ -927,7 +926,8 @@ A host can publish a badge locator for `ans://agent.example.com` alongside one f
 expected registration ID can select the locator for that ID directly. In either case the
 verified evidence MUST identify the intended registration. When the verifier knows its issuing
 RA, the signed `raId` must also match. A live sibling cannot stand in for
-a missing, expired or revoked one.
+a missing, expired or revoked one. When several registrations are `ACTIVE`, ANS gives none
+precedence. A caller that needs a preferred registration chooses it under its own policy.
 
 A versionless name can be registered again after its earlier registration is revoked
 ([ANS-2 §2.3](ans-2-versioned-naming.md#23-coexistence)). Until the owner removes the old
@@ -938,17 +938,15 @@ the earlier registration does not authenticate the new one. A certificate authen
 new registration only if that registration authorizes it itself, because each check binds to
 a registration ID and that registration's own fingerprints.
 
-A verifier starting with only a host has no intended registration. It runs the §5.1 checks
-on every published locator and sets aside each candidate that fails one. That includes a badge
-that is `EXPIRED` or `REVOKED` and a badge that does not list the presented Server
-Certificate. If at least one candidate remains, the callee is authenticated for the dialed
-host. If none remains, the verifier rejects.
+A verifier starting with only a host checks the published locators under §5.1. One passing
+badge authenticates the callee for the dialed host. To identify a particular registration
+from those badges, exactly one registration must pass and the verifier must rule out every
+other candidate. For example, a revoked badge or a badge that omits the presented Server
+Certificate rules out that registration. An unreachable badge leaves its registration unresolved.
 
-The result names a registration only when exactly one candidate remains. If several remain,
-the verifier needs an explicit name or ID, or verified peer evidence identifying one
-registration (§5.2), before it can attribute the connection to a particular registration. DNS
-answer order, SVCB values and observed release numbers cannot make that choice. Receipts,
-status tokens and certificate sets belong to the registration identified in each artifact.
+If more than one registration could match, a caller that needs a particular one must verify
+an explicit name or registration ID, or use the peer's verified SCITT evidence (§5.2).
+DNS answer order, SVCB values and release numbers do not establish a preference.
 
 - Each registration has its own receipt, badge and status token. Several registrations can
   authorize the same leaf. A verifier MUST match the registration ID in its authenticated
@@ -979,7 +977,8 @@ Distinguish NXDOMAIN (record does not exist → not an ANS agent) from SERVFAIL/
 failed → apply failure policy). When some of several `_ans-badge` URLs fail to fetch, one
 retrieved badge suffices if it identifies the intended registration and passes all checks.
 If none can be retrieved for that registration, apply the failure policy. For a caller that
-knows only the host, one retrieved badge that passes all checks suffices (§8.1).
+knows only the host, a passing badge authenticates the dialed host. An unresolved candidate
+prevents the caller from identifying a unique registration from the badges alone (§8.1).
 
 NXDOMAIN can be the *post-revocation* state, not only the never-registered one: revocation
 removes the registration's dedicated records, `_ans-badge` included

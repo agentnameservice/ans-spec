@@ -1,9 +1,6 @@
 # ANS-1: Registration & Lifecycle
 
-Status: DRAFT v1.0
 Spec: ANS-1 (Registration & Lifecycle)
-Version: 0.3.0
-Date: 2026-12-10
 Audience: implementers building an ANS-conformant Registration Authority (RA)
 
 ## 1. Scope
@@ -217,8 +214,12 @@ The owner must continue to satisfy the domain, authorization and publication req
 registration operation it requests. A release cannot renew proof of domain control.
 
 If the owner chooses a separate registration on the same host, the RA applies the
-[ANS-2 coexistence rules](ans-2-versioned-naming.md#23-coexistence). Revocation affects only the
-named registration.
+[ANS-2 coexistence rules](ans-2-versioned-naming.md#23-coexistence). To retire a registration
+that another replaces, the owner revokes the old registration with reason `SUPERSEDED`. The
+TL records `AGENT_REVOKED` and the old registration's status becomes `REVOKED`, a terminal
+state. The owner removes a DNS value listed in the revocation response only if no other
+live registration still uses it. A verifier holding an earlier status token
+can continue to accept it within the [ANS-6 freshness limits](ans-6-agent-authentication.md#111-revocation-latency).
 
 ### 7.2 Managing certificate bindings
 

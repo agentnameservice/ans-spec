@@ -1,9 +1,6 @@
 # ANS-4: Transparency & Receipts
 
-Status: DRAFT v1.0
 Spec: ANS-4 (Transparency & Receipts)
-Version: 0.3.0
-Date: 2026-12-10
 Audience: implementers building or operating an ANS Transparency Log (TL), and AHPs and verifiers consuming SCITT receipts
 
 ## 1. Scope
@@ -85,6 +82,11 @@ submits a V3 event to `POST /v3/internal/agents/event`. The log labels the seale
 The same public badge and audit URLs can return entries of different versions. Readers MUST select
 the format of each entry before interpreting its fields. A reader that cannot interpret the format
 MUST NOT use the entry to authorize a peer.
+
+For V1 entries, DNS records are keyed by name and each certificate role has a single
+certificate field with an optional rotation list. V2 uses arrays for DNS records and for
+each certificate role. Historical entries can omit fields required at activation today.
+A TL serves these entries as signed, and an exact retry returns the original entry.
 
 The V3 schema describes what a signed entry can carry. ANS-1 and ANS-2 determine which names
 and credentials a Registration Authority may admit. The TL MUST check that the event's

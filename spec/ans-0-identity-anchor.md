@@ -1,9 +1,6 @@
 # ANS-0: Identity
 
-Status: DRAFT v1.0
 Spec: ANS-0 (Identity)
-Version: 0.3.0
-Date: 2026-12-10
 Audience: implementers building an ANS-conformant Registration Authority, Transparency Log, Integrity Monitor, or verifier
 
 ## 1. Scope
