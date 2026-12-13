@@ -154,7 +154,7 @@ Status values and their connection semantics:
 | --- | --- | --- |
 | `ACTIVE` | Registered and in good standing | Yes |
 | `WARNING` | Certificate expires soon (RA-configured window) | Yes |
-| `DEPRECATED` | The AHP has marked this registration for retirement | Yes, with a migration signal |
+| `DEPRECATED` | Move to another registration when possible ([ANS-1 §6.3](ans-1-registration.md#63-reserved-event-types)) | Yes |
 | `EXPIRED` | Certificate has expired (terminal) | No |
 | `REVOKED` | Registration explicitly revoked (terminal) | No |
 
@@ -578,7 +578,9 @@ in depth.
 ### 6.3 SCITT tier
 
 The caller sends its receipt and status token in the request headers (§4.6). The callee verifies
-both artifacts locally (§4.3, §4.4) and binds them to the presented certificate:
+both artifacts locally (§4.3, §4.4). They MUST come from the same trusted TL, and the
+receipt event's `ansId` MUST equal the status token's `agentId`. The callee checks the
+presented certificate against that registration:
 
 | Client certificate | Artifact field | Requirement |
 | --- | --- | --- |
@@ -991,7 +993,8 @@ A host can publish a badge locator for `ans://agent.example.com` alongside one f
 expected registration ID can select the locator for that ID directly. In either case the
 verified evidence MUST identify the intended registration. When the verifier knows its issuing
 RA, the signed `raId` must also match. A live sibling cannot stand in for
-a missing, expired or revoked one.
+a missing, expired or revoked one. When several registrations are `ACTIVE`, ANS gives none
+precedence. A caller that needs a preferred registration chooses it under its own policy.
 
 A versionless name can be registered again after its earlier registration is revoked
 ([ANS-2 §2.3](ans-2-versioned-naming.md#23-coexistence)). Until the owner removes the old
@@ -1001,17 +1004,15 @@ it rejects. A verifier expecting the earlier registration's ID still rejects. Ev
 certificates from the earlier registration do not authenticate the new one, because each
 check binds to a registration ID and that registration's own fingerprints.
 
-A verifier starting with only a host has no intended registration. It runs the §5.1 checks
-on every published locator and sets aside each candidate that fails one. That includes a badge
-that is `EXPIRED` or `REVOKED` and a badge that does not list the presented Server
-Certificate. If at least one candidate remains, the callee is authenticated for the dialed
-host. If none remains, the verifier rejects.
+A verifier starting with only a host checks the published locators under §5.1. One passing
+badge authenticates the callee for the dialed host. To identify a particular registration
+from those badges, exactly one registration must pass and the verifier must rule out every
+other candidate. For example, a revoked badge or a badge that omits the presented Server
+Certificate rules out that registration. An unreachable badge leaves its registration unresolved.
 
-The result names a registration only when exactly one candidate remains. If several remain,
-the verifier needs an explicit name or ID, or verified peer evidence identifying one
-registration (§5.2), before it can attribute the connection to a particular registration. DNS
-answer order, SVCB values and observed release numbers cannot make that choice. Receipts,
-status tokens and certificate sets belong to the registration identified in each artifact.
+If more than one registration could match, a caller that needs a particular one must verify
+an explicit name or registration ID, or use the peer's verified SCITT evidence (§5.2).
+DNS answer order, SVCB values and release numbers do not establish a preference.
 
 ### 8.2 Certificate rotation
 
@@ -1039,7 +1040,8 @@ Distinguish NXDOMAIN (record does not exist → not an ANS agent) from SERVFAIL/
 failed → apply failure policy). When some of several `_ans-badge` URLs fail to fetch, one
 retrieved badge suffices if it identifies the intended registration and passes all checks.
 If none can be retrieved for that registration, apply the failure policy. For a caller that
-knows only the host, one retrieved badge that passes all checks suffices (§8.1).
+knows only the host, a passing badge authenticates the dialed host. An unresolved candidate
+prevents the caller from identifying a unique registration from the badges alone (§8.1).
 
 NXDOMAIN can be the *post-revocation* state, not only the never-registered one: revocation
 removes the registration's dedicated records, `_ans-badge` included
