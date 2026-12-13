@@ -10,7 +10,7 @@ public issue, pull request, or discussion.
 
 ## Affected versions
 
-For specification reports, include the affected document version or commit
+For specification reports, include the affected specification release tag or commit SHA
 and the requirement or example that causes the vulnerability. The
 [ANS security policy](https://github.com/agentnameservice/governance/blob/main/SECURITY.md)
 describes coordination with affected implementations.

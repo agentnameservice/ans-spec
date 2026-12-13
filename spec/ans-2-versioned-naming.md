@@ -1,9 +1,6 @@
 # ANS-2: Agent Naming
 
-Status: DRAFT v1.0
 Spec: ANS-2 (Agent Naming)
-Version: 0.4.0
-Date: 2026-12-10
 Audience: implementers of ANS registration, discovery and verification
 
 ## 1. Scope
