@@ -165,11 +165,9 @@ The framework governing agent actions requires input validation and sandboxing.
 
 **ANS mitigations.**
 Each registered endpoint can declare a `metaDataUrl` for its protocol metadata document
-(an A2A Agent Card, MCP Server Card, or OpenAPI document) and a `metaDataHash` of that document
-([ANS-1 §4.1](spec/ans-1-registration.md#41-step-1--pending-registration)).
-The RA seals the hash into the TL entry's `attestations.metadataHashes` map,
-making the capability contract explicit and verifiable:
-a verifier or monitor that fetches the document can detect any change since registration.
+(an A2A Agent Card, MCP Server Card, or OpenAPI document) and a set of accepted hashes. A verifier checks the fetched bytes against the exact service
+and metadata URL in the signed snapshot. During a rollout the owner can authorize both documents.
+[ANS-1 §7.4](spec/ans-1-registration.md#74-updating-registration-data)
 The Trust Index reads protocol-specific definitions from those sealed metadata documents
 and scores behavior: protocol adherence, interop compliance, and dispute rate.
 
@@ -417,10 +415,9 @@ The AIM validates the chain of artifacts associated with a registration:
     with full DNSSEC validation.
     2. **Server Certificate Check.** TLS handshake to the FQDN;
     the extracted certificate fingerprint must match what the RA sealed in the TL.
-    3. **Schema Integrity Check.** When per-endpoint `metaDataHash` values were submitted at registration,
-    the AIM fetches each endpoint's `metaDataUrl`, hashes the document,
-    and compares it against the protocol-keyed entry the RA sealed in the TL's
-    `attestations.metadataHashes` map
+    3. **Schema Integrity Check.** When an endpoint has a metadata commitment, the AIM fetches its
+    metadata URL and compares the digest against that location's accepted set in V3 or its
+    unambiguous protocol entry in legacy evidence
     ([ANS-5 §4](spec/ans-5-integrity-monitoring.md#4-verification-checks)).
     When no hash was submitted, the check does not apply.
 

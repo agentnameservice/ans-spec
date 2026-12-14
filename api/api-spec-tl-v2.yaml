@@ -122,7 +122,9 @@ paths:
         description: |
           A JCS-canonicalized V3 agent event (≤ 256 KiB). After authenticating
           the producer, the TL returns the original result for an exact retry.
-          New events must meet the V3 schema and registration rules in ANS-4 §4.1.
+          Apply ANS-4 §4.1 to new events. AGENT_UPDATED must include the
+          complete endpoint snapshot (ANS-1 §6.5). Subsequent non-revocation
+          events for that registration must carry it forward.
         content:
           application/json:
             schema:

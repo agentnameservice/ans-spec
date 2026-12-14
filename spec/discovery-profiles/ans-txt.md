@@ -58,7 +58,9 @@ SvcPriority `1` (ServiceMode), TargetName `.` (the origin — the owner name its
   agent's `agentHost`, so the published `url` always lives under the agent's FQDN.
 - `mode` ← the constant `direct`.
 
-One `_ans` TXT row is emitted per endpoint, in endpoint order; the HTTPS RR is emitted once.
+Each distinct service URL for a protocol has its own TXT row. Multiple metadata locations for the
+same service yield the same TXT value and are deduplicated. The signed V3 snapshot gives their
+association with the service. Rows are emitted in endpoint order; the HTTPS RR is emitted once.
 
 ## 4. Required flag and TL seal
 
@@ -101,7 +103,7 @@ A change to the service's release label alone leaves the DNS values unchanged.
 ## 8. Error codes
 
 This profile defines no codes of its own. Endpoint and URL validation surface the core
-`INVALID_ENDPOINT`, `ENDPOINT_HOST_MISMATCH`, `DUPLICATE_ENDPOINT`, and `DUPLICATE_PROTOCOL`
+`INVALID_ENDPOINT`, `ENDPOINT_HOST_MISMATCH` and `DUPLICATE_ENDPOINT`, plus `DUPLICATE_PROTOCOL` on the legacy V1 registration route
 validation errors (ANS-1); a `discoveryProfiles` element naming no wired profile is rejected with
 `INVALID_DISCOVERY_PROFILE` (ANS-3 §6.4). A verify-dns mismatch keeps the registration in
 `PENDING_DNS` and the operator reconciles by publishing the announced record (ANS-3 §4).

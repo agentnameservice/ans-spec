@@ -269,6 +269,97 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /ans/agents/{agentId}/profile:
+    parameters:
+      - $ref: '#/components/parameters/AgentIdPath'
+    get:
+      tags: [Management]
+      summary: Read the owner's accepted profile and its strong ETag
+      operationId: getAgentProfile
+      responses:
+        '200':
+          description: Local state, including changes awaiting publication.
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AgentProfile'}
+        '401': {$ref: '#/components/responses/ManagementAuthenticationRequired'}
+        '403': {$ref: '#/components/responses/RegistrationNotOwned'}
+        '404': {$ref: '#/components/responses/RegistrationNotFound'}
+    put:
+      tags: [Management]
+      summary: Replace the owner's display profile under ANS-1 §7.4
+      operationId: updateAgentProfile
+      parameters:
+        - $ref: '#/components/parameters/ResourceIfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AgentProfile'}
+      responses:
+        '202': {$ref: '#/components/responses/UpdateAccepted'}
+        '204': {description: Accepted values already match.}
+        '401': {$ref: '#/components/responses/ManagementAuthenticationRequired'}
+        '403': {$ref: '#/components/responses/RegistrationNotOwned'}
+        '404': {$ref: '#/components/responses/RegistrationNotFound'}
+        '409': {$ref: '#/components/responses/RegistrationUpdateConflict'}
+        '412': {$ref: '#/components/responses/ResourceChanged'}
+        '422': {$ref: '#/components/responses/InvalidRegistrationUpdate'}
+        '428': {$ref: '#/components/responses/UpdatePreconditionRequired'}
+        '503': {$ref: '#/components/responses/PublicationUnavailable'}
+
+  /ans/agents/{agentId}/endpoints:
+    parameters:
+      - $ref: '#/components/parameters/AgentIdPath'
+    get:
+      tags: [Management]
+      summary: Read the owner's accepted endpoints and their strong ETag
+      operationId: getAgentEndpoints
+      responses:
+        '200':
+          description: |
+            Local state, including changes awaiting publication. Each record
+            returns metaDataHashes, using an empty array for no commitment.
+          headers:
+            ETag: {$ref: '#/components/headers/ResourceETag'}
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EndpointCollection'
+                  - properties:
+                      endpoints:
+                        type: array
+                        items:
+                          required: [metaDataHashes]
+        '401': {$ref: '#/components/responses/ManagementAuthenticationRequired'}
+        '403': {$ref: '#/components/responses/RegistrationNotOwned'}
+        '404': {$ref: '#/components/responses/RegistrationNotFound'}
+    put:
+      tags: [Management]
+      summary: Replace the owner's endpoints under ANS-1 §7.4
+      operationId: updateAgentEndpoints
+      parameters:
+        - $ref: '#/components/parameters/ResourceIfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EndpointCollection'}
+      responses:
+        '202': {$ref: '#/components/responses/UpdateAccepted'}
+        '204': {description: Accepted values already match.}
+        '401': {$ref: '#/components/responses/ManagementAuthenticationRequired'}
+        '403': {$ref: '#/components/responses/RegistrationNotOwned'}
+        '404': {$ref: '#/components/responses/RegistrationNotFound'}
+        '409': {$ref: '#/components/responses/RegistrationUpdateConflict'}
+        '412': {$ref: '#/components/responses/ResourceChanged'}
+        '422': {$ref: '#/components/responses/InvalidRegistrationUpdate'}
+        '428': {$ref: '#/components/responses/UpdatePreconditionRequired'}
+        '503': {$ref: '#/components/responses/PublicationUnavailable'}
+
   # ──────────────────────────────────────────────────────────────────
   # Registration Validation
   # ──────────────────────────────────────────────────────────────────
@@ -1536,9 +1627,95 @@ components:
         `/v2/admin/{health,ready}` and `/docs` ignore this header.
 
   # ──────────────────────────────────────────────────────────────────
-  # Reusable parameters
+  # Reusable headers, responses and parameters
   # ──────────────────────────────────────────────────────────────────
+  headers:
+    ResourceETag:
+      description: >-
+        Strong validator unique to this registration, resource and accepted
+        revision.
+      schema: {type: string}
+
   responses:
+    UpdateAccepted:
+      description: >-
+        The RA committed the replacement and its signed event. Publication is
+        pending.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [status]
+            properties:
+              status: {type: string, enum: [PENDING_PUBLICATION]}
+    ManagementAuthenticationRequired:
+      description: Authentication required.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    RegistrationNotOwned:
+      description: The caller does not own the registration.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    RegistrationNotFound:
+      description: Registration not found.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    ResourceChanged:
+      description: >-
+        If-Match does not supply the current strong validator for this resource.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    UpdatePreconditionRequired:
+      description: If-Match is required.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    InvalidRegistrationUpdate:
+      description: >-
+        Invalid representation, conflicting fields, or evidence size limit
+        exceeded.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    PublicationUnavailable:
+      description: The RA could not durably commit the signed publication.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/ErrorResponse'}
+    RegistrationUpdateConflict:
+      description: >-
+        Resolve the indicated conflict before retrying the conditional PUT
+        (ANS-1 §7.4).
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ErrorResponse'
+              - oneOf:
+                  - properties:
+                      code: {enum: [DOMAIN_VALIDATION_REQUIRED]}
+                  - properties:
+                      code: {type: string, enum: [DNS_PUBLICATION_REQUIRED]}
+                      details:
+                        type: object
+                        required: [dnsRecords]
+                        properties:
+                          dnsRecords:
+                            type: array
+                            minItems: 1
+                            items:
+                              allOf:
+                                - $ref: '#/components/schemas/DnsRecord'
+                                - properties:
+                                    type: {enum: [TXT, HTTPS, SVCB]}
+                    required: [details]
+                  - properties:
+                      code: {type: string, enum: [REGISTRATION_NOT_ELIGIBLE]}
+
     DomainValidationRequired:
       description: |
         DOMAIN_VALIDATION_REQUIRED. The mutation was not accepted. Follow
@@ -1553,6 +1730,15 @@ components:
                     enum: [DOMAIN_VALIDATION_REQUIRED]
 
   parameters:
+    ResourceIfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: >-
+        Strong ETag from GET of this resource. Weak and wildcard tags fail.
+      schema:
+        type: string
+
     AgentIdPath:
       name: agentId
       in: path
@@ -1690,6 +1876,37 @@ components:
         - PRIVILEGE_WITHDRAWN
         - AA_COMPROMISE
 
+    AgentProfile:
+      type: object
+      additionalProperties: false
+      required:
+        - agentDisplayName
+        - agentDescription
+      properties:
+        agentDisplayName:
+          type: string
+          minLength: 1
+          maxLength: 64
+        agentDescription:
+          type: string
+          maxLength: 150
+
+    EndpointCollection:
+      type: object
+      additionalProperties: false
+      required:
+        - endpoints
+      properties:
+        endpoints:
+          type: array
+          minItems: 1
+          maxItems: 8
+          description: >-
+            Both URLs must use the registered host. Each combination of
+            protocol, service URL and metadata URL must be unique (ANS-1 §7.4).
+          items:
+            $ref: '#/components/schemas/AgentEndpoint'
+
     AgentRegistrationRequest:
       type: object
       description: An omitted version selects the versionless ANSName under ANS-2.
@@ -1702,6 +1919,7 @@ components:
       properties:
         agentDisplayName:
           type: string
+          minLength: 1
           maxLength: 64
           example: sentiment-analyzer
         agentDescription:
@@ -1725,6 +1943,7 @@ components:
         endpoints:
           type: array
           minItems: 1
+          maxItems: 8
           items:
             $ref: '#/components/schemas/AgentEndpoint'
         identityCertificatePEM:
@@ -2043,7 +2262,7 @@ components:
         type:
           type: string
           description: TLSA is retained for older responses. New RAs omit TLSA records.
-          enum: [HTTPS, TLSA, TXT]
+          enum: [HTTPS, SVCB, TLSA, TXT]
         value:
           type: string
         priority:
@@ -2064,6 +2283,7 @@ components:
 
     AgentEndpoint:
       type: object
+      additionalProperties: false
       properties:
         agentUrl:
           type: string
@@ -2077,6 +2297,11 @@ components:
         metaDataHash:
           type: string
           pattern: '^SHA256:[a-f0-9]{64}$'
+        metaDataHashes:
+          type: array
+          maxItems: 4
+          uniqueItems: true
+          items: {type: string, pattern: '^SHA256:[a-f0-9]{64}$'}
         documentationUrl:
           type: string
           format: uri
@@ -2094,9 +2319,17 @@ components:
       required:
         - protocol
         - agentUrl
+      allOf:
+        - not: {required: [metaDataHash, metaDataHashes]}
+        - anyOf:
+            - required: [metaDataUrl]
+            - not: {required: [metaDataHash]}
+              properties:
+                metaDataHashes: {type: array, maxItems: 0}
 
     AgentFunction:
       type: object
+      additionalProperties: false
       properties:
         id:
           type: string

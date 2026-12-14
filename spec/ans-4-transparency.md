@@ -113,6 +113,20 @@ accepting the snapshot as current (§5.2). When a V3 snapshot carries forward an
 certificate, it preserves the recorded type, including `X509-DV-CLIENT` for a legacy
 Identity Certificate. A certificate change preserves the registration's deprecation.
 
+An `AGENT_UPDATED` event MUST carry the complete profile and endpoint collection required by
+[ANS-1 §6.5](ans-1-registration.md#65-agent_updated-and-endpoint-snapshots). The TL MUST check
+that the registration is active in the sealed lifecycle and that its certificate bindings,
+including admission facts, and `expiresAt` match the preceding eligible snapshot. Compare the
+equivalent fields when moving from V1 or V2. Evaluate expiry at read time, including when
+publication occurred after a certificate lapsed. A revoked registration cannot accept an update.
+
+A V3 event sealed before endpoint adoption can lack `endpointMetadata`.
+Treat that evidence under its original rules. Once a snapshot includes the collection, the TL
+MUST reject subsequent non-revocation events that omit it. Only an `AGENT_UPDATED` event
+may change the published profile or endpoint collection. The TL MUST reject duplicate location
+tuples and inconsistent service attributes under ANS-1 §7.4. An absent collection never clears
+previously published endpoints.
+
 A retirement-only renewal may omit `domainValidation` when the original method was never
 recorded. Before sealing it, the TL MUST compare it with the preceding eligible certificate
 snapshot for the same registration. At least one binding must be removed. Every remaining
@@ -137,9 +151,16 @@ If required evidence is unavailable, the RA MUST identify what is missing and le
 change uncommitted. Current evidence remains subject to its usual expiry and status rules.
 Revocation requires neither a certificate snapshot nor a new domain challenge.
 
+**Adopting endpoint snapshots.** Deploy TL and discovery support before enabling updates.
+Use authoritative owner data to recover the association between each service and its metadata.
+Where a legacy association is ambiguous or exceeds the new limits, require the owner to replace
+it before publishing the first endpoint snapshot. Until then, the registration remains usable
+under the preceding rules, including credential retirement and revocation. A credential change
+alone does not require migration to the endpoint collection.
+
 The RA delivers events signed before adoption on their original routes with their original
 bytes and signatures. It resolves pending submissions in order before publishing a later
-change, except that terminal revocation supersedes unsealed renewals. If an acknowledgement
+change, except that terminal revocation supersedes unsealed renewals and updates. If an acknowledgement
 is lost, the RA retries the original submission. If the TL confirms rejection without
 sealing and the change still applies, the RA signs the corrected event in V3.
 
@@ -226,6 +247,9 @@ For an already-sealed renewal, `SUCCESS` and a complete snapshot establish eligi
 If a historical V1 or V2 renewal omits `renewalStatus`, the TL MAY use a complete snapshot only when it can establish
 that the authenticated producer issued `AGENT_RENEWED` only on successful completion at the
 time. Incomplete snapshots and renewals marked `PENDING` or `FAILED` are ineligible.
+A complete, sealed `AGENT_UPDATED` also supplies current evidence. Derive metadata commitments and
+both certificate lists from the same eligible snapshot. Later renewals carry the current endpoints
+forward, including any removals.
 The badge MUST skip ineligible renewals and serve the preceding eligible envelope with its own
 inclusion proof, subject to expiry and any later deprecation or revocation. If no eligible
 snapshot exists, the TL MUST NOT serve current certificate evidence or issue a status token.
@@ -406,7 +430,7 @@ injected to the compromise window.
 ### 9.3 Sealed event types
 
 The TL records the agent event family — `AGENT_REGISTERED`, `AGENT_RENEWED` (both Server Certificate
-renewal and Identity Certificate rotation), `AGENT_DEPRECATED`, `AGENT_REVOKED` — and the
+renewal and Identity Certificate rotation), `AGENT_UPDATED`, `AGENT_DEPRECATED`, `AGENT_REVOKED` — and the
 Verified-Identity event family — `IDENTITY_VERIFIED`, `IDENTITY_UPDATED`, `IDENTITY_REVOKED`,
 `IDENTITY_LINKED`, `IDENTITY_UNLINKED` (defined in
 [ANS-0 §8.1](ans-0-identity-anchor.md#81-the-identity-event-family-and-ingest)). ANS-4 specifies

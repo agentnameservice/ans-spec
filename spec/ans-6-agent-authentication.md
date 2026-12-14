@@ -292,7 +292,8 @@ header carries `1` (alg) = `-7`, `4` (kid) as in §4.3, and `3` (content type) =
 | 5 | `ansName` | e.g. `ans://v1.0.0.agent.example.com` |
 | 6 | `validIdentityCerts` | array of cert entries |
 | 7 | `validServerCerts` | array of cert entries |
-| 8 | `metadataHashes` | map: protocol → `SHA256:...` |
+| 8 | `metadataHashes` | Optional legacy map from protocol to one `SHA256:...` string |
+| 9 | `endpointMetadata` | Required for V3 snapshots carrying the endpoint collection. Array of 1–8 endpoint/location maps |
 
 Each certificate entry is a CBOR map. Key 1 carries the SHA-256 digest of the full
 DER-encoded leaf certificate. The TL MUST encode it as a CBOR text string: `SHA256:`
@@ -303,16 +304,52 @@ as recorded in the selected snapshot, including legacy `X509-DV-CLIENT` and impo
 `X509-EXTERNAL`. Verifiers that compare this informational label should ignore case.
 
 A token can list more than one valid certificate during rotation. An empty or absent list
-authorizes none for that role. `metadataHashes` lets a verifier check the integrity of a fetched
-Agent Card ([ANS-5 §4](ans-5-integrity-monitoring.md#4-verification-checks)).
+authorizes none for that role.
 
-Under the default `ANS_DNSAID` discovery profile the same card digest also appears in DNS: the
-endpoint's SVCB row carries it as `key65401` (DNS-AID `cap-sha256`, `base64url` of the raw 32
-bytes), while `metadataHashes` carries `SHA256:<hex>` — one hash, two encodings
-([ans-dnsaid §2](discovery-profiles/ans-dnsaid.md#2-record-assembly)). A verifier that checks card
-integrity SHOULD compare both channels where available: the status-token entry is TL-signed, the
-SVCB digest is DNS-anchored where the zone DNSSEC-validates, and disagreement between the two is
-itself a finding even when the fetched card matches one of them.
+Label 9 contains native CBOR. Each map has keys `1` (protocol text), `2` (normalized service URL
+text), optional `3` (normalized metadata URL text), and `4` (array of 0–4 distinct 32-byte SHA-256
+byte strings). The TL emits one map per signed endpoint in the current snapshot, including
+locations without a digest, which carry an empty array. Convert each metadata digest's 64 hex
+digits to 32 bytes. The certificate fingerprints in labels 6 and 7 retain their text encoding.
+Display fields, functions and transports are absent from the token. COSE signing and the
+same-registration receipt check stay as specified here.
+
+After authenticating the evidence, select the exact `(protocol, agentUrl, metaDataUrl)` and hash
+the fetched document bytes after HTTP content decoding and before any text or JSON transformation.
+Accept the document only when its digest belongs to the set for that record. Do not transfer a
+commitment across a redirect to a different location. Reject
+malformed or duplicate records, duplicate digests, an unlisted digest, and a missing or empty
+commitment when verified metadata is required. An optional metadata check can report unavailable
+evidence while identity authentication proceeds under its own rules.
+
+The only permitted legacy projection of an endpoint collection (JSON `metadataHashes` or CBOR label 8) is one digest
+for each committed protocol, with exactly one record and one digest for every such protocol.
+If a committed protocol has another record, or any set has multiple digests, omit the **whole**
+map. Never choose one rollout digest. When both representations are present they MUST agree.
+A verifier using a status token MUST use label 9 for an endpoint-scoped check and MUST NOT fall
+back to 8 on absence, mismatch or decoding failure. Legacy evidence can support its single-location
+policy only when the association is independently known to be unambiguous.
+
+For endpoint snapshots, the issuer MUST keep the standard-base64 value of the complete COSE status token within **7,680
+ASCII octets** (5,760 decoded bytes). The RA and TL MUST agree on an encoding budget including
+both certificate arrays, the maximum issued status/time widths, protected headers, signature and
+any optional claims or legacy projection they will emit. Check before accepting a state change
+that will issue a token. Reject an oversize proposed representation with 422 before commit.
+Never trim records, digests or valid certificates to fit. Check the signed event against the TL's
+256 KiB ingest limit too. Receivers supporting V3 MUST accept this token size and bound input
+before decoding. An operator must also accommodate receipts and other headers in its transport.
+
+For rollout, first publish the old and new hashes and distribute fresh overlap evidence via §4.6.
+Previously issued old-only tokens still reject the new bytes. Wait out their acceptance window
+if consumers cannot refresh. Once old-serving replicas and caches have drained, replace the set
+with the new digest. An overlap token can still authorize the old bytes until its own freshness
+limit. A failed refresh never admits an unknown digest. To roll back after retirement, republish
+the old digest and distribute suitable evidence before serving the old document.
+
+For historical DNS-AID evidence with a `key65401` digest, apply the
+[profile transition rules](discovery-profiles/ans-dnsaid.md#6-lifecycle-specifics). A legacy verifier
+checking both authenticated channels SHOULD report a disagreement even when the document
+matches one of them.
 
 **Status-token verification algorithm:**
 
@@ -405,8 +442,8 @@ Artifacts are refreshed by each agent's own runtime in the background, never in 
 
 - **Status token**: refresh before its actual `exp`. Refreshing halfway between `iat` and
   `exp` allows for an overlap certificate that shortens the configured lifetime.
-- **Receipt**: re-fetched only when the agent's latest sealed event changes — certificate
-  rotation or initial registration ([ANS-1 §7](ans-1-registration.md#7-lifecycle-operations)).
+- **Receipt**: fetch when the agent's latest sealed event changes, including a profile or
+  endpoint update. Refresh the status token before relying on new endpoint commitments (§4.4).
 
 Peers never call the TL to verify each other in this tier; only each agent's own background
 refresh touches the TL.
@@ -516,7 +553,7 @@ sequenceDiagram
    resolved and dialed, and the certificate must pass standard hostname verification against that
    same requested name (§5.1 step 4). Check that the receipt and token identify the same
    registration under §4.3. If the caller expected a specific registration, its name or ID MUST match
-   the verified evidence (§8.1). Optionally compare `metadataHashes` against a fetched Agent Card.
+   the verified evidence (§8.1). For verified metadata, apply the location and digest checks in §4.4.
 
 ### 5.3 DANE/TLSA (optional, both tiers)
 
