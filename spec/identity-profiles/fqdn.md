@@ -25,33 +25,24 @@ proven on the agent-registration path, not through the `/v2/ans/identities` API.
 
 ## 2. Control proof — both axes
 
-`fqdn` is the one identity in this version exercising **both** axes of the gate
-([ANS-0 §3.1](../ans-0-identity-anchor.md#31-the-two-axes)). The proof is the ACME-based domain
-validation and certificate issuance already specified by
-[ANS-3 §7 (DNS verification modes)](../ans-3-dns-publication.md#7-dns-verification-modes) and
-[ANS-2 §3 (The Identity Certificate)](../ans-2-versioned-naming.md#3-the-identity-certificate);
-this profile only states how it maps onto the gate. Checks, in order:
+1. **Domain control.** The RA verifies that the authenticated owner controls the registered
+   host under [ANS-1 §4.2](../ans-1-registration.md#42-step-2--verify-acme-domain-control-and-certificate-issuance).
+   A DNS-01 or HTTP-01 challenge from a certificate issuer can also establish ANS domain
+   control when it is bound to that owner and host.
+2. **Certificate binding.** A signed PKCS#10 CSR proves possession of its private key.
+   The issuer determines whether it will issue the requested certificate. If the owner
+   supplies an existing Server Certificate, the RA validates that leaf and the peer verifies
+   possession when the server uses it in TLS. The Identity Certificate, when requested, is
+   issued by the RA's private CA under [ANS-2 §3](../ans-2-versioned-naming.md#3-the-identity-certificate).
 
-1. **Identifier control (ACME DNS-01).** The registrant provisions the `_acme-challenge.<host>`
-   TXT record the ACME order names, and the CA validates control of the FQDN. This is the
-   *location challenge* of [ANS-0 §3.3](../ans-0-identity-anchor.md#33-identifier-control-the-location-challenge)
-   — the single live instance of an identifier-control round-trip in this version.
-2. **Key control (CSR self-signature).** The registrant submits a PKCS#10 CSR; its
-   self-signature proves possession of the private key. The CA binds that key to the FQDN by
-   issuing the certificate. Key trust derives entirely from the ACME binding — the key arrives in
-   the CSR but is trusted only because step 1 proved the domain (ANS-0 §3.2, "the apparent
-   exception that proves the rule").
-
-Once both proofs pass, the registration proceeds to DNS verification. In a deployment using
+Once domain control and certificate admission are complete, the registration proceeds to
+DNS verification. In a deployment using
 ANS-4, the RA reports `ACTIVE` after the TL acknowledges the signed `AGENT_REGISTERED` event
 ([ANS-1 §4.3](../ans-1-registration.md#43-step-3--verify-dns-activation)).
-The certificate binding supplies the proof for this profile.
 
 ## 3. Key source and selection
 
-The authoritative key is the one bound to the FQDN by the issued certificate (the CSR public key
-for self-signed/ACME issuance, or the leaf key for BYOC). No `kid` selector applies; there is one
-key per certificate.
+Each admitted certificate identifies one public key. Peers use the key in the presented leaf.
 
 ## 4. Seal tier
 
@@ -64,9 +55,10 @@ agent have their own event streams.
 ## 5. Freshness and monitoring
 
 Use the badge's current certificate snapshot and its `expiresAt` for certificate freshness.
-For domain-control freshness, use evidence of the last domain validation. An Identity Certificate
-rotation requires no new domain proof, and a Server Certificate renewal can reuse a prior ACME
-authorization. The `AGENT_RENEWED` timestamp alone cannot date a fresh proof. ANS-5 monitors
+For domain-control freshness, use evidence of the last successful owner validation. An
+Identity Certificate rotation can use the recorded method. If the method is missing for the
+first V3 snapshot, the RA obtains it under [ANS-1 §4.2.1](../ans-1-registration.md#421-completing-domain-proof-for-a-first-v3-event).
+The `AGENT_RENEWED` timestamp alone cannot date a fresh proof. ANS-5 monitors
 the served TLS material and DNS state against the sealed attestation.
 
 ## 6. Lifecycle specifics
@@ -79,9 +71,8 @@ successor agent (ANS-0 §9, domain-loss continuity).
 
 ## 7. Outbound-fetch safety
 
-The verification I/O is DNS (DNS-01) and ACME HTTP to the configured CA, governed by ANS-2's DNS
-verifier and the ACME client — not the registrant-steered fetch path of the did fetch profiles.
-No `did:web`-style SSRF surface applies.
+For DNS-01 the verifier checks the TXT record for the challenged name. For HTTP-01 it checks
+the issued challenge at the registered host under [RFC 8555 §8.3](https://www.rfc-editor.org/rfc/rfc8555#section-8.3).
 
 ## 8. Error codes
 

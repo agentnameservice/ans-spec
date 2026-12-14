@@ -112,31 +112,27 @@ accepting the snapshot as current (§5.2). When a V3 snapshot carries forward an
 certificate, it preserves the recorded type, including `X509-DV-CLIENT` for a legacy
 Identity Certificate. A certificate change preserves the registration's deprecation.
 
-**Moving a registration to V3.** The RA MUST use V3 for registration requests it accepts
-after adoption. A request already pending at adoption follows the same rules below as
-an existing registration, including when its activation event has yet to seal. A
-registration with V1 or V2 history keeps its current evidence, subject to the usual expiry
-and status rules. Reading its badge, issuing a status token, or repeating a completed
-operation creates no migration event.
+**Moving a registration to V3.** After adopting V3, an RA MUST sign every new agent
+lifecycle event in V3. This includes activation of a registration already pending at
+adoption. An existing registration moves to V3 when its next new event seals. Reading
+its badge, issuing a status token or repeating a completed operation creates no event.
 
-The RA MUST use V3 for the first new lifecycle event it can accurately represent. It can
-use its records, the signed history and evidence established by the operation itself.
-Until the registration's first V3 event seals, the RA MAY continue in its existing V1 or
-V2 format if a required historical fact remains unavailable, that format admits the operation,
-and it can fully describe the result. All authorization and evidence requirements for the
-operation still apply. If neither format can describe the result, the RA MUST leave the change
-uncommitted and identify the missing evidence. Revocation can use V3 immediately because
-it requires no certificate snapshot or domain-validation method.
+The RA builds the snapshot from its records, the signed history and evidence established
+by the operation. [ANS-1 §4.2.1](ans-1-registration.md#421-completing-domain-proof-for-a-first-v3-event)
+defines how to obtain a required domain-validation method if it is missing.
+If required evidence is unavailable, the RA MUST identify what is missing and leave the
+change uncommitted. Current evidence remains subject to its usual expiry and status rules.
+Revocation requires neither a certificate snapshot nor a new domain challenge.
 
-Previously signed events retain their original route, bytes and signature. The RA resolves
-pending submissions in order before publishing a later change, except that terminal revocation
-supersedes unsealed renewals. The RA MUST NOT commit a change for legacy publication behind
-a V3 event that could still seal. After the first V3 event seals, the TL MUST reject any new
-V1 or V2 event for that registration. An exact retry of a sealed event still returns its
-original result (§4). If an acknowledgement is lost, the RA retries the original submission.
-If the TL confirms that an event was rejected without sealing and the change still applies,
-the RA can sign a corrected event under these rules. Earlier leaves, signatures and receipts
-remain verifiable in their original form.
+The RA delivers events signed before adoption on their original routes with their original
+bytes and signatures. It resolves pending submissions in order before publishing a later
+change, except that terminal revocation supersedes unsealed renewals. If an acknowledgement
+is lost, the RA retries the original submission. If the TL confirms rejection without
+sealing and the change still applies, the RA signs the corrected event in V3.
+
+Once the first V3 event seals for a registration, the TL MUST reject any new V1 or V2 leaf
+for that registration. An exact retry of a sealed event still returns its original result
+(§4). Earlier entries, signatures and receipts remain verifiable in their original form.
 
 ## 5. Public verification API
 

@@ -3,11 +3,10 @@ info:
   title: ANS Transparency Log API
   version: "2.0.0"
   description: |
-    Submit each signed agent event on the route for its format. After an RA
-    adopts V3, newly accepted registrations start in V3. A registration already
-    pending or active moves on the first event it can accurately represent in V3 under
-    ANS-4 section 4.1. Badge and audit reads identify each entry's original
-    format in `schemaVersion`. Verified Identity events use V2.
+    After adopting V3, an RA signs every new agent lifecycle event in V3.
+    It submits events signed before adoption on their original routes (ANS-4
+    section 4.1). Badge and audit reads identify each entry's original format
+    in `schemaVersion`. Verified Identity events use V2.
 
 servers:
   - url: http://localhost:18081
@@ -61,11 +60,12 @@ paths:
         description: &agentEventBody |
           JCS-canonicalized inner producer event (≤ 256 KiB). After producer
           authentication, an exact retry on the original route returns the
-          existing append result. Before appending a new leaf, the TL MUST
-          validate it against `NewV1AgentEvent` on V1 or `NewV2AgentEvent` on
-          V2. Once V3 has sealed for the registration, neither legacy route
-          accepts a new event for it. For a renewal the TL also checks the
-          registration's required certificate groups (ANS-4 §§4 and 5.2).
+          existing append result. For a new leaf, including first delivery of
+          an event signed before adoption, the TL MUST validate against `NewV1AgentEvent`
+          on V1 or `NewV2AgentEvent` on V2. For a renewal it also checks the
+          registration's required certificate groups. Once the first V3 event
+          seals for a registration, these routes accept only exact retries for
+          that registration (ANS-4 §§4.1 and 5.2).
         content:
           application/json:
             schema:

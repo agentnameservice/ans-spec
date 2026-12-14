@@ -77,11 +77,19 @@ Pending-stage validations:
 5. `agentDisplayName` and `agentDescription` length limits apply (64 and 150 chars respectively).
 6. The requested name and owner MUST meet the [ANS-2 naming and coexistence rules](ans-2-versioned-naming.md#23-coexistence). A conflicting full name or ownership claim returns 409.
 
-If valid, the RA assigns an `agentId` (UUID v4), constructs the ANSName per [ANS-2 §2](ans-2-versioned-naming.md), opens a certificate order at the configured server-certificate issuer, and sets the registration to `PENDING_VALIDATION`. The response relays the order's domain-control challenges (DNS-01 TXT and/or HTTP-01) verbatim to the AHP.
+If valid, the RA assigns an `agentId` (UUID v4), constructs the ANSName under [ANS-2 §2](ans-2-versioned-naming.md)
+and sets the registration to `PENDING_VALIDATION`. The response gives the owner a DNS-01 or
+HTTP-01 challenge for the registered host. For a Server Certificate CSR, the RA may use its
+issuer's challenge when the RA can bind it to this owner and host. A BYOC Server Certificate
+requires no issuance order.
 
 ### 4.2 Step 2 — verify-acme (domain control and certificate issuance)
 
-After publishing a challenge artifact, the AHP calls `verifyACME(agentId)`. The challenge gate passes when either the DNS-01 TXT record or the HTTP-01 resource verifies. The gate is unconditional — it runs on every registration.
+After publishing the challenge artifact, the AHP calls `verifyACME(agentId)`. The RA MUST
+establish that the authenticated owner controls the registered host and record the method
+that succeeded. A certificate issuer may require fresh validation for any issuance, including
+a public Server Certificate requested by CSR. The RA must meet those requirements even when
+it has already verified the owner's domain control for ANS.
 
 On a passing gate the RA:
 
@@ -90,6 +98,27 @@ On a passing gate the RA:
 3. Transitions the registration to `PENDING_DNS`. The verify-acme response is a status body (status, phase, completed/pending steps, timestamps); the AHP fetches the production DNS record set it must publish from the registration detail response while `PENDING_DNS` (content per [ANS-3 §3](ans-3-dns-publication.md)), and the issued certificates from the `GET …/certificates/*` endpoints.
 
 Conformant implementations MUST gate identity-certificate issuance on the presence of a pending Identity CSR, not unconditionally on lifecycle entry.
+
+#### 4.2.1 Completing domain proof for a first V3 event
+
+For the first V3 event that requires a domain-validation method, the RA can use its records,
+the signed history or a successful challenge from the requested operation. If none establishes
+how the owner proved control of the host, the owner MUST complete a challenge before the RA
+accepts the change. This includes Identity Certificate rotation and an activation that has
+yet to be signed.
+
+If a separate challenge is needed, the RA returns `409 DOMAIN_VALIDATION_REQUIRED` with
+`details.validationUrl`. The owner starts the challenge by posting to that URL
+(`…/{agentId}/domain-validation`), publishes the DNS-01 or HTTP-01 artifact and posts its
+`validationId` to `…/{agentId}/verify-acme`. The RA checks the challenge for the authenticated
+owner, registration, host, method and expiry. Success records the method actually used.
+The owner then retries the original operation. Completing the challenge does not activate
+the registration, issue a certificate or apply a queued change.
+
+An unsuccessful challenge leaves the existing registration and certificate bindings in
+place, subject to their normal expiry. A signed event is retried as originally submitted.
+Revocation needs no domain-validation method and can proceed immediately
+([ANS-4 §4.1](ans-4-transparency.md#41-agent-event-formats)).
 
 ### 4.3 Step 3 — verify-dns (activation)
 
@@ -218,9 +247,9 @@ have expired, retain the original fingerprint and `notAfter` of the last one to 
 The identity group is required only for a registration created with an Identity Certificate.
 Calculate the snapshot's `expiresAt` under [§7.3](#73-expiry).
 
-If the original domain-validation method is unavailable, a renewal that verifies domain
-control records the method actually verified. [ANS-4 §4.1](ans-4-transparency.md#41-agent-event-formats)
-defines when an existing registration can still publish in its current format.
+A newly constructed renewal after the RA adopts V3 uses V3. If the method needed for the
+snapshot is missing, complete the owner proof under [§4.2.1](#421-completing-domain-proof-for-a-first-v3-event)
+before committing the renewal.
 V1 carries the primary fingerprints in `serverCert`
 and, when applicable, `identityCert`. Its `validServerCerts[]` and `validIdentityCerts[]` arrays
 carry each group's full snapshot with per-certificate `notAfter`. V2 and V3 carry the
@@ -258,13 +287,13 @@ never stored on the registration; the list response carries no identities field.
 | --- | --- | --- | --- | --- | --- |
 | **Separate registration** | Owner chooses a distinct ANSName | A new registration request | Validates the requested name, owner, domain and credentials | `AGENT_REGISTERED` on activation | AHP publishes the new registration's records alongside those still in use |
 | **Renewal (Server Certificate)** | Certificate approaching expiration | A renewal submission (CSR or BYOC) on the renewal routes | Validates domain control (DNS-01 TXT or HTTP-01) and issues the CSR certificate or accepts the BYOC certificate | `AGENT_RENEWED` (§6.3) | None |
-| **Identity-certificate rotation** | Key roll on an identity-bearing registration | A fresh `identityCsrPEM` | Issues a new Identity Certificate at the private CA. Additive: the prior certificate remains valid until it expires. No fresh domain-control proof. `ACTIVE` registrations only; a registration created without an Identity CSR is refused (`IDENTITY_CSR_NOT_PERMITTED`, 409) | `AGENT_RENEWED` (§6.3) | None |
+| **Identity-certificate rotation** | Key roll on an `ACTIVE` identity-bearing registration | A fresh `csrPEM` | Issues a new Identity Certificate at the private CA. The prior certificate remains valid until it expires. If the first V3 snapshot needs a validation method, §4.2.1 applies. A registration created without an Identity CSR is ineligible (`409 IDENTITY_CSR_NOT_PERMITTED`). | `AGENT_RENEWED` (§6.3) | None |
 | **Revocation** | Agent shutdown or version retirement | `reason` (RFC 5280 reason name token) | Revokes Identity Certificates at the issuing private CA (Server Certificates are not revoked at their issuer) and transitions the registration | `AGENT_REVOKED` | The AHP applies `dnsRecordsToRemove` under the [ANS-3 cleanup rules](ans-3-dns-publication.md#3-record-set-and-child-label-structure) |
 
-One exception to the renewal re-proof: a CSR renewal whose provider order arrives with no challenges (ACME
-authorization reuse inside the provider's validity window) finalizes directly — the re-proof is the
-provider's cached validation rather than a fresh RA-side check. Re-driven verify-acme calls on an
-already-finalizing order likewise skip the artifact check by design.
+On Server Certificate renewal, the RA may rely on a still-valid ACME authorization if it can
+establish that the same authenticated owner proved control of the registered host. A
+challenge-free order on a CA account shared across owners is insufficient on its own. If
+the issuer requires a new challenge, the owner must also satisfy it before issuance (§4.2).
 
 ### 7.1 Service releases and coexistence
 
@@ -353,7 +382,8 @@ Producer-key rotation procedure:
 A conformant ANS-1 implementation:
 
 1. Exposes a `RegistrationService` whose register operation accepts the registration request (§4.1) and returns the pending registration with its domain-control challenges.
-2. Verifies domain control before certificate issuance on every registration and renewal — the challenge gate is unconditional, except a renewal order that arrives challenge-free under ACME authorization reuse (§7).
+2. Verifies the owner's domain control on registration and Server Certificate renewal (§§4.2, 7),
+   and obtains a fresh proof when a required validation method cannot be recovered at V3 cutover (§4.2.1).
 3. Gates Identity Certificate issuance on the presence of a pending Identity CSR (the verify-acme rule, §4.2), never unconditionally on lifecycle entry.
 4. Enforces ANSName uniqueness and coexistence at registration under ANS-2 §2.3.
 5. Never generates, holds, or accesses an agent's private keys, and does not persist proven public keys as live state (key transience per [ANS-0 §4](ans-0-identity-anchor.md#4-the-verified-identity-object)).

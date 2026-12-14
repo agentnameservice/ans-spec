@@ -115,8 +115,8 @@ Every identity seals only after **both** applicable axes pass:
 
 | Axis | Question | FQDN primary (the what) | Verified Identity (the who) |
 | --- | --- | --- | --- |
-| **Identifier control** | "Can you act as the controller of this identifier?" | ACME DNS-01 (`_acme-challenge` TXT) | A *location challenge* — only for kinds with a writable location. No kind in this version's Verified-Identity set has one (§9, profiles). |
-| **Key control** | "Do you hold the key you will sign as?" | CSR self-signature, bound to the FQDN by the issued certificate | A *challenge-bound signature* over the canonical proof input (§3.2). |
+| **Identifier control** | "Can you act as the controller of this identifier?" | DNS-01 or HTTP-01 for the authenticated owner and registered host (ANS-1 §4.2) | A *location challenge* — only for kinds with a writable location. No kind in this version's Verified-Identity set has one (§9, profiles). |
+| **Key control** | "Do you hold the key you will sign as?" | CSR signature for requested issuance. For a supplied Server Certificate, the server proves possession during TLS. | A *challenge-bound signature* over the canonical proof input (§3.2). |
 
 A profile names which axes apply. The FQDN primary applies both on the ANS-1 registration path.
 Today's Verified-Identity profiles (`did:web`, `did:key`, `lei`, `ens`) are **key-control only**:
@@ -200,7 +200,7 @@ identity row. No dead-end state, no separate re-challenge route.
 
 Only kinds with a *writable location* need the interactive identifier-control round-trip. Exactly
 one identity in this version has one: the **FQDN primary**, whose location challenge is the
-existing ACME DNS-01 flow on the agent-registration path (the [fqdn profile](identity-profiles/fqdn.md)).
+domain validation on the agent-registration path (the [fqdn profile](identity-profiles/fqdn.md)).
 
 A `did:web` identity carries **no** location axis: control of a DID *is* possession of its listed
 keys, and a who-identity's `did.json` legitimately lives wherever the operator's identity lives

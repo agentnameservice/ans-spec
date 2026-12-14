@@ -176,9 +176,9 @@ paths:
       description: |
         Registers a new agent with the Agent Name Service.
 
-        The Registration Authority (RA) validates the agent's identity and
-        submitted information, then interacts with the CA to issue certificates
-        or validates provided (BYOC) server certificates.
+        The RA verifies that the owner controls the registered host. For a CSR,
+        it arranges certificate issuance. A supplied server certificate (BYOC)
+        requires no server certificate order.
 
         Supply either a server CSR or a server certificate. The owner may also
         submit an identity CSR to request an Identity Certificate.
@@ -276,21 +276,95 @@ paths:
   # ──────────────────────────────────────────────────────────────────
   # Registration Validation
   # ──────────────────────────────────────────────────────────────────
+  /ans/agents/{agentId}/domain-validation:
+    post:
+      tags: [Registration]
+      summary: Start independent domain validation
+      description: |
+        The owner of a pending or activated, unrevoked registration can obtain
+        a DNS-01 or HTTP-01 challenge for its registered host. If supplied,
+        domain must match that host. Publish the returned challenge and submit
+        its validationId to verify-acme.
+      operationId: startDomainValidation
+      parameters:
+        - $ref: '#/components/parameters/AgentIdPath'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                domain:
+                  type: string
+                  format: hostname
+                method:
+                  type: string
+                  enum: [DNS_01, HTTP_01]
+                  default: DNS_01
+      responses:
+        '202':
+          description: Challenge issued to the authenticated account for the specified domain
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [validationId, domain, challenge]
+                properties:
+                  validationId:
+                    type: string
+                    minLength: 1
+                  domain:
+                    type: string
+                    format: hostname
+                  challenge:
+                    $ref: '#/components/schemas/DomainValidationChallenge'
+        '401':
+          description: Authentication required
+        '403':
+          description: Registration not owned by the caller
+        '404':
+          description: Registration not found
+        '409':
+          description: Registration is terminal
+        '422':
+          description: Invalid challenge domain or method
+
   /ans/agents/{agentId}/verify-acme:
     post:
       tags:
         - Registration
-      summary: Trigger ACME validation
+      summary: Complete registration validation or a standalone domain challenge
       description: |
-        Initiates domain control validation. The AHP calls this after placing
-        the ACME challenge token. The RA validates domain control, which is
-        required before issuing both server and identity certificates.
+        With no request body, the owner completes the pending registration's
+        challenge and receives its status. With a validationId, the RA checks
+        the unexpired challenge for this owner, registration, host, and method.
+        On success it records the method. The owner then retries the operation
+        that requested proof. Challenge completion alone does not issue a
+        certificate, activate the registration, or publish a lifecycle event.
       operationId: validateRegistration
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [validationId]
+              properties:
+                validationId:
+                  type: string
+                  minLength: 1
       responses:
+        '200':
+          description: Standalone challenge completed. A retry returns the original proof.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DomainProof'
         '202':
-          description: Validation successful, certificates pending
+          description: Registration validation accepted. Follow the returned status and next steps.
           content:
             application/json:
               schema:
@@ -375,6 +449,9 @@ paths:
           description: |
             Another account activated a registration on this host first
             (AGENT_HOST_TAKEN). This request was cancelled.
+            If the RA lacks the validation method for activation, it returns
+            DOMAIN_VALIDATION_REQUIRED with details.validationUrl. Complete
+            the challenge and retry verify-dns.
           content:
             application/json:
               schema:
@@ -564,6 +641,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/DomainValidationRequired'
         '422':
           description: Invalid CSR
           content:
@@ -623,7 +702,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '409':
-          description: Pending renewal already exists
+          description: |
+            A renewal is already pending, or the RA needs a domain challenge
+            before accepting the change (DOMAIN_VALIDATION_REQUIRED with
+            details.validationUrl).
           content:
             application/json:
               schema:
@@ -729,8 +811,9 @@ paths:
         - Certificate Management
       summary: Verify ACME challenges for pending server cert renewal
       description: |
-        Triggers ACME validation for external agents only.
-        DNS-01 or HTTP-01 challenge verification.
+        Verifies the owner's DNS-01 or HTTP-01 challenge for this renewal.
+        A BYOC renewal needs no certificate order. For a CSR, follow any
+        remaining validation or issuance steps from the CA.
       operationId: verifyRenewalAcme
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
@@ -765,6 +848,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/DomainValidationRequired'
         '422':
           description: Validation failed
           content:
@@ -861,6 +946,16 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: Agent not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: |
+            A registration created without an Identity CSR cannot rotate an
+            Identity Certificate (IDENTITY_CSR_NOT_PERMITTED). If the RA cannot
+            establish the validation method for the first V3 event, it returns
+            DOMAIN_VALIDATION_REQUIRED with details.validationUrl.
           content:
             application/json:
               schema:
@@ -1385,6 +1480,22 @@ components:
         reference). Public-read routes (TL verifier GETs) and
         `/v2/admin/{health,ready}` and `/docs` ignore this header.
 
+  responses:
+    DomainValidationRequired:
+      description: |
+        DOMAIN_VALIDATION_REQUIRED. The RA needs the method used to verify
+        this registration's host and cannot establish it from the available
+        evidence. Follow details.validationUrl to complete a challenge, then
+        retry the operation. The requested change has not been applied.
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/ErrorResponse'
+              - properties:
+                  code:
+                    enum: [DOMAIN_VALIDATION_REQUIRED]
+
   # ──────────────────────────────────────────────────────────────────
   # Reusable parameters
   # ──────────────────────────────────────────────────────────────────
@@ -1703,6 +1814,21 @@ components:
           type: string
           format: date-time
 
+    DomainProof:
+      type: object
+      description: Domain-control check completed by the authenticated owner.
+      required: [domain, method, validatedAt]
+      properties:
+        domain:
+          type: string
+          format: hostname
+        method:
+          type: string
+          enum: [DNS_01, HTTP_01]
+        validatedAt:
+          type: string
+          format: date-time
+
     AgentLifecycleStatus:
       type: string
       enum: [PENDING_VALIDATION, PENDING_DNS, ACTIVE, FAILED, EXPIRED, DEPRECATED, REVOKED]
@@ -1766,6 +1892,38 @@ components:
           format: uri
         estimatedTimeMinutes:
           type: integer
+
+    DomainValidationChallenge:
+      description: |
+        For DNS validation, publish the TXT record in dnsRecord. For HTTP validation,
+        serve keyAuthorization at httpPath on the challenge domain, or serve token
+        there when the challenge has no keyAuthorization.
+      allOf:
+        - $ref: '#/components/schemas/ChallengeInfo'
+        - type: object
+          required: [type]
+          oneOf:
+            - required: [dnsRecord]
+              properties:
+                type:
+                  enum: [DNS_01]
+                dnsRecord:
+                  type: object
+                  required: [name, type, value]
+                  properties:
+                    name: { type: string, minLength: 1 }
+                    type: { type: string, enum: [TXT] }
+                    value: { type: string, minLength: 1 }
+            - required: [httpPath]
+              properties:
+                type:
+                  enum: [HTTP_01]
+                httpPath: { type: string, pattern: '^/' }
+                keyAuthorization: { type: string, minLength: 1 }
+                token: { type: string, minLength: 1 }
+              anyOf:
+                - required: [keyAuthorization]
+                - required: [token]
 
     ChallengeInfo:
       type: object
@@ -2081,6 +2239,22 @@ components:
         - status
         - code
         - message
+      anyOf:
+        - properties:
+            code:
+              not:
+                enum: [DOMAIN_VALIDATION_REQUIRED]
+        - required: [details]
+          properties:
+            details:
+              type: object
+              required: [validationUrl]
+              properties:
+                validationUrl:
+                  type: string
+                  minLength: 1
+                  format: uri-reference
+                  description: The domain-validation endpoint for this registration.
 
     DnsVerificationError:
       type: object

@@ -133,22 +133,18 @@ It rejects a submission whose protected `raid` names `id-B` but whose body names
 
 ## A.5 A registration's first V3 event
 
-A V2 registration has complete certificate records, but the RA cannot establish which
-domain-validation method was used at activation. Its owner rotates an Identity Certificate
-under [ANS-1 §7](../ans-1-registration.md#7-lifecycle-operations), which permits that
-operation without a new domain check. The RA signs the successful renewal in V2 with
-the complete certificate sets and omits the unrecorded method. The TL can seal it.
+An owner asks to rotate the Identity Certificate on a V2 registration. The RA has
+the complete certificate records, but neither its records nor the signed history say
+how the owner proved control of the host. The owner completes a DNS-01 challenge.
+The RA records `ACME-DNS-01` and signs the renewal in V3 with both certificate sets.
+Once the event seals, the badge serves it under the same registration ID.
 
-At the next Server Certificate renewal the owner completes a DNS-01 challenge. The RA now
-has the evidence for a V3 renewal and records `ACME-DNS-01`. Once that event seals, the
-badge serves it under the same registration ID. The TL rejects a new V2 event for that
-registration, but an exact retry of the earlier V2 renewal returns its original log entry.
+If the challenge fails, the RA leaves the rotation uncommitted. The existing
+certificates keep their original expiry. If the owner chooses to revoke instead,
+the RA can sign the revocation in V3 immediately.
 
-If the DNS challenge fails, no renewal seals. The existing evidence remains subject to
-its original expiry. If the owner revokes instead, the TL can seal a V3 revocation even
-though the original validation method is unknown and a renewal is still pending.
-
-A registration accepted before adoption might still be awaiting activation. If its V2
-activation was already signed and the acknowledgement was lost, the RA retries those bytes
-on the V2 route. If no activation event was signed and the RA has all of the evidence V3
-requires, it publishes the activation in V3.
+A pending registration may already have a signed V2 activation when the RA adopts V3.
+The RA submits that activation on the V2 route, even if this is its first delivery.
+If the acknowledgement was lost, an exact retry returns the original log entry.
+If the activation is still unsigned, the RA signs it in V3. If the validation method
+is missing, the owner completes a fresh challenge before activation.
