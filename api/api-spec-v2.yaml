@@ -1598,7 +1598,9 @@ components:
         dnsRecordsToRemove:
           type: array
           description: |
-            DNS values eligible for removal. The RA omits any value another
+            ANS DNS values eligible for removal. The RA omits operator-managed
+            TLSA records. The owner leaves any TLSA listed by an older RA in DNS.
+            The RA also omits any value another
             registration on this host still announces or has been instructed
             to publish while PENDING_DNS. Before deleting a value, the owner
             checks that no registration on the host still needs it, including
@@ -1797,6 +1799,7 @@ components:
           type: string
         type:
           type: string
+          description: TLSA is retained for older responses. New RAs omit TLSA records.
           enum: [HTTPS, TLSA, TXT]
         value:
           type: string
@@ -2022,8 +2025,10 @@ components:
             http01:
               $ref: '#/components/schemas/ChallengeInfo'
         tlsaDnsRecord:
-          $ref: '#/components/schemas/DnsRecord'
-          nullable: true
+          deprecated: true
+          description: Retained for older renewal responses. New RAs omit this field.
+          allOf:
+            - $ref: '#/components/schemas/DnsRecord'
         failureReason:
           type: string
           nullable: true
@@ -2049,8 +2054,10 @@ components:
           format: uuid
           nullable: true
         tlsaDnsRecord:
-          $ref: '#/components/schemas/DnsRecord'
-          nullable: true
+          deprecated: true
+          description: Retained for older renewal responses. New RAs omit this field.
+          allOf:
+            - $ref: '#/components/schemas/DnsRecord'
         nextStep:
           $ref: '#/components/schemas/NextStep'
       required:
