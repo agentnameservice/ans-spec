@@ -133,21 +133,20 @@ It rejects a submission whose protected `raid` names `id-B` but whose body names
 
 ## A.5 A registration's first V3 event
 
-A V2 registration has complete certificate records and no recorded domain-validation
-method. The owner wants to add an imported Identity Certificate. The RA has no eligible
-domain proof and returns `409 DOMAIN_VALIDATION_REQUIRED`. The owner completes a DNS-01
-challenge and retries the addition. The RA records `ACME-DNS-01` and signs a V3 renewal
-with the imported leaf and the complete resulting certificate sets. Once the event seals,
-the badge serves it under the same registration ID. The TL rejects new V2 events for that
-registration. An exact retry of a sealed V2 event still returns its original log entry.
+An owner asks to add an imported Identity Certificate to a V2 registration. The RA
+has no eligible domain proof and returns `409 DOMAIN_VALIDATION_REQUIRED`. The owner
+completes a DNS-01 challenge and retries the addition. The RA records `ACME-DNS-01`
+and signs a V3 renewal with the imported leaf and the complete certificate sets.
+Once the event seals, the badge serves it under the same registration ID.
 
-If the challenge fails, the addition does not change the V2 evidence or its expiry. The
-owner can still retire a binding without a new challenge when the log can verify the
-removal against the prior snapshot ([ANS-1 A.7](ans-1-examples.md#a7-certificate-retirement-with-no-recorded-domain-validation-method)).
-The retirement then becomes the first V3 event. Revoking the entire registration can also
-go directly to V3, even when a renewal is pending.
+If the challenge fails, the RA leaves the addition uncommitted. The owner can still
+retire a binding when the log can verify the removal against the prior snapshot
+([ANS-1 A.7](ans-1-examples.md#a7-certificate-retirement-with-no-recorded-domain-validation-method)).
+That retirement can be the registration's first V3 event. If the owner revokes the
+registration instead, the RA can sign the V3 revocation even with a renewal pending.
 
-A registration accepted before adoption might still be awaiting activation. If its V2
-activation was already signed and the acknowledgement was lost, the RA retries those bytes
-on the V2 route. If no activation event was signed and the RA has all of the evidence V3
-requires, it publishes the activation in V3.
+A pending registration may already have a signed V2 activation when the RA adopts V3.
+The RA submits that activation on the V2 route, even if this is its first delivery.
+If the acknowledgement was lost, an exact retry returns the original log entry.
+If the activation is still unsigned, the RA signs it in V3. If the validation method
+is missing, the owner completes a fresh challenge before activation.

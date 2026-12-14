@@ -55,7 +55,9 @@ If the request is valid, the RA assigns an `agentId` (UUID v4), constructs the A
 
 ### 4.2 Step 2 — verify-acme (domain control and certificate issuance)
 
-The RA MUST establish that the authenticated owner controls the registered FQDN. It reuses a qualifying proof under §4.2.1 or gives the owner a DNS-01 or HTTP-01 challenge to complete. BYOC requires no certificate order. When the RA arranges issuance, the CA may require its own validation even while the owner has reusable ANS proof.
+The RA MUST establish that the authenticated owner controls the registered FQDN. It reuses a qualifying proof under §4.2.1 or gives the owner a DNS-01 or HTTP-01 challenge. This applies whether the owner supplies a certificate or requests one.
+
+With BYOC, the RA checks the supplied certificate. When the owner requests issuance or renewal through the RA, the issuer's validation requirements also apply. A public CA may require a fresh ACME challenge even when the owner has reusable ANS proof. The same challenge can satisfy both when it meets §4.2.1 and the issuer's requirements.
 
 Once domain control and certificate admission are complete, the RA returns the production DNS records to publish and the registration advances to `PENDING_DNS`. Where issuance is pending, the owner follows the RA's next steps to obtain its result.
 
@@ -199,13 +201,11 @@ an `AGENT_RENEWED` event with `renewalStatus: SUCCESS`. It MUST commit the chang
 completion and the signed event for delivery together. The RA may report success before
 the event is sealed. Verifiers see the new certificate set once the TL seals it.
 
-The event carries the complete resulting certificate sets for both roles. In V1, `serverCert`
-and `validServerCerts` identify the primary server certificate and list all server bindings
-with their `notAfter` dates. A registration with identity bindings includes the corresponding
-`identityCert` and `validIdentityCerts` fields. V2 uses
-`serverCerts` and can omit `identityCerts` for a server-only registration. V3 includes both
-arrays, even when one is empty. Adding an imported Identity Certificate or explicitly
-retiring a certificate binding requires V3, including retirement of the last server binding.
+Every new certificate change uses V3. The snapshot includes both `serverCerts` and
+`identityCerts`, even when retiring the last binding leaves a role empty. For earlier signed
+renewals, V2 can omit `identityCerts` for a server-only registration. V1 identifies the
+primary certificates in `serverCert` and `identityCert`. Its `validServerCerts` and
+`validIdentityCerts` arrays, when present, carry the rotation sets.
 
 Include any changes already committed to the other role and calculate `expiresAt` under §7.3.
 Preserve the DNS and metadata attestations, omitting any historical
@@ -213,8 +213,8 @@ TLSA entries from `dnsRecordsProvisioned`. Each remaining binding keeps its reco
 certificate facts. The event timestamp alone cannot establish when the RA last verified
 domain control.
 
-For an addition or replacement, record the method of the eligible domain proof (§4.2.1),
-including a fresh check when the original validation method is unknown. A retirement
+For an addition or replacement, record the method of the proof that authorizes the change
+under §4.2.1. If the RA has no eligible proof, the owner completes a new challenge. A retirement
 preserves the recorded `domainValidation` method. If the method was never recorded
 for an existing registration, a V3 renewal MAY omit it only when the change removes
 previously authorized bindings and leaves the others unchanged in their existing roles.
