@@ -245,9 +245,9 @@ registration with a server binding, it MUST report `EXPIRED` once the read time 
 `expiresAt` ([ANS-1 §7.3](ans-1-registration.md#73-expiry)). Through that instant, a deprecated
 registration reports `DEPRECATED`. An active registration reports `WARNING` within the warning
 window and `ACTIVE` before it. A deprecation event without a certificate snapshot leaves the
-preceding eligible snapshot in effect. A V3 retirement that removes the last Server Certificate
-makes the registration `EXPIRED` as soon as it seals. An empty identity set authorizes no
-caller certificate.
+preceding eligible snapshot in effect. As soon as a V3 snapshot with an empty `serverCerts`
+array seals, the TL MUST report `EXPIRED` for an unrevoked registration. An empty identity
+set authorizes no caller certificate.
 
 When issuing a status token, the TL MUST take both certificate lists from the same snapshot as
 the badge. Use the V2 or V3 arrays, or the V1 `valid*Certs` arrays (falling back to the corresponding

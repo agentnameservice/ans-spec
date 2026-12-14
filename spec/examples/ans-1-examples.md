@@ -12,7 +12,8 @@ TL event payloads below follow the **V3 TL format**: certificates are carried as
 
 The owner imports one certificate for both roles. Its DNS SAN covers `support.example.com`,
 and it has a P-256 signing key, a `digitalSignature` Key Usage and a `serverAuth` EKU.
-It can serve HTTPS and sign Method B proofs. The owner did not request TLS client authentication.
+The issuer permits reuse of the key. The certificate authenticates the HTTPS server.
+The owner separately authorizes the same key for Method B through the identity binding.
 
 ## A.1 `AGENT_REGISTERED` event (V3 TL format)
 
@@ -239,6 +240,10 @@ of `dnsRecordsProvisioned`.
 | Keep both leaves unchanged | Reject. Omitting the TLSA entry retires no certificate binding. |
 | Add a leaf, replace a leaf, or move a leaf into a role that did not authorize it | Reject. Each change grants a new binding. |
 | Remove a leaf and change a retained leaf's expiry, an ANS DNS record or the registered metadata | Reject. Retirement preserves the other recorded facts. |
+
+If the owner removes the server leaf first and the identity leaf in a second renewal,
+both arrays in the second snapshot are empty. Its `expiresAt` equals the second event's
+timestamp. The registration remains `EXPIRED`.
 
 The TL needs the preceding eligible evidence to determine which bindings were removed. If it
 cannot establish that prior state, it rejects the omission. If the prior evidence records a

@@ -981,12 +981,18 @@ operator can continue using a still-valid certificate covered by current evidenc
   role. An earlier token can still be valid while lacking the replacement fingerprint.
 - **DANE.** When the operator publishes overlapping TLSA records, apply §5.3 to the full record set.
 
-Retiring a binding withdraws that leaf for one role and registration. A verifier MUST use the
-resulting fingerprint set once it observes the change and must not combine entries from old
-and new snapshots. An empty identity set prevents caller authentication. An empty server set
-prevents authenticating the service and makes the registration ineligible until a valid
-replacement is published. Registration revocation withdraws all bindings permanently. The
-acceptance window for evidence already issued is described in §11.1.
+Retiring a binding withdraws that leaf for one role and registration. A verifier MUST NOT
+combine fingerprints from different snapshots. Once it establishes that a binding was
+retired, it MUST NOT use earlier evidence to authorize that binding.
+
+Two status tokens for the same registration can have the same `iat` and list different
+certificates. Neither arrival order nor `exp` establishes which snapshot came later.
+If the verifier cannot establish their order, it checks the token presented for the
+request under the usual freshness limits (§11.1).
+
+An empty identity set prevents caller authentication. An empty server set prevents
+authenticating the service and makes the registration ineligible until a valid replacement
+is published. Registration revocation withdraws all bindings permanently.
 
 ## 9. Failure handling
 

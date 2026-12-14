@@ -13,7 +13,7 @@ Every registration has an FQDN primary anchor. The owner establishes control thr
 
 - **Form**: a DNS hostname — the agent's `agentHost` (e.g. `agent.example.com`).
 - **Canonicalization**: lowercase; IDNA/punycode A-label form; no trailing dot. ANS-2 constructs the ANSName
-  from this host and an optional version. DNS validation always uses the registered `agentHost`.
+  from this host and an optional version.
 - **Selection**: ANS-1 establishes the FQDN when registering the agent. If a registration has no explicit anchor metadata, its primary anchor is its registered `agentHost`.
 
 ## 2. Control proof
@@ -42,7 +42,13 @@ Credential changes and registration revocation follow [ANS-1 §7](../ans-1-regis
 
 ## 7. Outbound-fetch safety
 
-The RA validates only the challenge issued for the authorized account, DNS name and method. HTTP-01 follows RFC 8555 and applies only to the challenged host.
+The RA validates only the challenge issued for the authorized account, DNS name and method.
+For DNS-01 it checks the TXT record for the challenged name.
+
+For an HTTP challenge, the owner serves `keyAuthorization` at `httpPath` on the registered
+host. If the RA issues its own challenge without `keyAuthorization`, the owner serves the
+supplied `token` there instead. ACME HTTP-01 always requires the key authorization defined
+in [RFC 8555 §8.3](https://www.rfc-editor.org/rfc/rfc8555#section-8.3).
 
 ## 8. Error codes
 

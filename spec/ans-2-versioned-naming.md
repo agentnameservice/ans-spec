@@ -79,7 +79,9 @@ If a request expires, fails or is cancelled, the RA may release the name once it
 established that `AGENT_REGISTERED` never sealed and cannot still seal. While the outcome
 is unknown, the name MUST remain reserved. If `AGENT_REGISTERED` sealed, even for a
 request the RA cancelled, the name becomes available only after the TL seals
-`AGENT_REVOKED` for that registration.
+`AGENT_REVOKED` for that registration. For a registration activated without a TL under
+[ANS-4 §1](ans-4-transparency.md#1-scope), the RA may release the versionless name after
+it revokes the registration.
 
 A new registration under a released name gets its own ID and passes the usual domain checks.
 It does not inherit the earlier registration's signed history, certificates or linked
@@ -121,7 +123,11 @@ The RA MUST publish its supported keys, issuers, and policy for unavailable issu
 | ANS-6 Method A (mTLS caller) | The key and its extensions must permit TLS client authentication under the peer's TLS policy. The peer must trust the chain for that purpose. |
 | ANS-6 Method B (DPoP caller) | P-256 signing key for ES256. If Key Usage is present, it must include `digitalSignature`. EKU may be absent or include `anyExtendedKeyUsage`, `serverAuth`, or `clientAuth`. |
 
-Method B verifies a signed request with the registered public key. An otherwise qualifying public TLS certificate with only `serverAuth` can serve a DPoP caller even though it cannot authenticate a TLS client.
+For Method B, the owner authorizes the request-signing key by registering the leaf for
+identity use. The verifier checks that binding in the TL's signed status token. A leaf
+with only `serverAuth` can identify the key, subject to any issuer restrictions on key
+reuse. The ANS binding does not extend the certificate's permitted purposes under
+[RFC 5280 §4.2.1.12](https://www.rfc-editor.org/rfc/rfc5280#section-4.2.1.12).
 
 A certificate with a SPIFFE URI and a matching DNS SAN can qualify. Its trust-domain name does not supply DNS coverage. Peers using an X.509-SVID for mTLS must also validate it under their SPIFFE trust policy. A certificate acceptable under the RA's admission policy can still be unsuitable for a particular peer or method.
 

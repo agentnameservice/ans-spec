@@ -97,10 +97,10 @@ A DNSSEC-authenticated mismatch in those records blocks activation. For SVCB and
 the sealed event includes `dnsRecordsProvisioned[].dnssecVerified` when the resolver authenticated
 the answer. An active registration can still fail a client's DANE check.
 
-Once the DNS records verify and the owner's domain proof qualifies under §4.2.1, the RA
-signs and submits `AGENT_REGISTERED` to the TL. It MUST wait for acknowledgement of the seal
-before committing `ACTIVE` or reporting success. If acknowledgement is lost, a retry
-of `verifyDNS` submits the original signed bytes.
+Activation requires verified DNS records and eligible domain proof under §4.2.1.
+An RA using ANS-4 then signs and submits `AGENT_REGISTERED` to the TL. It MUST wait for
+acknowledgement of the seal before committing `ACTIVE` or reporting success. If acknowledgement
+is lost, a retry of `verifyDNS` submits the original signed bytes.
 
 ### 4.4 The state machine
 
@@ -306,26 +306,27 @@ status evidence remains usable until its normal freshness or certificate-validit
 
 ### 7.3 Expiry
 
-For `AGENT_REGISTERED` and `AGENT_RENEWED`, the RA MUST calculate `expiresAt` from the
-certificates in the snapshot. A usable Server Certificate is required at activation and for
-continued eligibility. The identity role counts from the time an Identity Certificate is
-authorized until the last identity binding is explicitly retired, even if its certificate has
-expired. Take the latest `notAfter` in each nonempty role, then the
-earliest of those role expirations. Compare RFC 3339 instants in UTC. A certificate is
-valid through its `notAfter` instant (RFC 5280 §4.1.2.5).
+A usable Server Certificate is required at activation and for continued eligibility.
+The identity role counts from the time an Identity Certificate is authorized until the
+last identity binding is explicitly retired, even if its certificate has expired.
+
+For `AGENT_REGISTERED` and `AGENT_RENEWED` snapshots with at least one server binding,
+the RA MUST take the latest `notAfter` in each nonempty role and set `expiresAt` to the
+earliest of those role expirations. If only server bindings remain, their latest
+`notAfter` sets `expiresAt`. Compare RFC 3339 instants in UTC. A certificate is valid
+through its `notAfter` instant (RFC 5280 §4.1.2.5).
 
 When every certificate in a required role has expired, the RA MUST retain at least the
 last-expiring leaf with its original fingerprint and `notAfter` until replacement or
-explicit retirement. Expiry alone cannot extend the registration's lifetime. If the owner
-retires the last Identity Certificate, `identityCerts` is empty and only the server role
-sets `expiresAt`. The registration can still serve as a callee and has no credential for
-ANS caller authentication.
+explicit retirement. Expiry alone cannot extend the registration's lifetime. Retiring the
+last Identity Certificate leaves the registration without an ANS caller credential. It can
+still serve as a callee if a usable Server Certificate remains.
 
-The owner MAY retire the last Server Certificate. In that snapshot `serverCerts` is empty and `expiresAt`
-equals the event timestamp. The registration is immediately `EXPIRED` in fresh public evidence, including
-at the timestamp itself. Discovery MUST exclude it from active results. The RA MUST permit recovery under
-the same registration identifier. Once a replacement is admitted and published, current status is derived
-again from the new snapshot.
+The owner MAY retire the last Server Certificate. For every renewal with an empty
+`serverCerts` array, the RA MUST set `expiresAt` to that event's `timestamp`, including
+when only the identity bindings change. The registration is `EXPIRED` as soon as the
+snapshot seals, including at the timestamp itself. Discovery MUST exclude it from active
+results. The RA MUST permit recovery under the same registration identifier.
 
 A published expiry never extends an individual certificate's validity. Certificate lapse
 on an activated registration leaves its RA state unchanged and produces no event. The TL
@@ -354,7 +355,7 @@ A conformant ANS-1 implementation:
 2. Enforces the domain proof, admission and DNS gates (§4) and the ANSName uniqueness and coexistence rules in [ANS-2 §2.3](ans-2-versioned-naming.md#23-coexistence).
 3. Supports identity BYOC and registrations without identity credentials, including later addition or removal (§7.2). Any private identity issuance requires a valid CSR.
 4. Never generates, holds, or accesses an agent's private key.
-5. Publishes activation, credential changes and revocation under §6 and applies the recovery and expiry rules in §7.3.
+5. Applies the recovery and expiry rules in §7.3 and, when using ANS-4, publishes activation, credential changes and revocation under §6.
 
 ## 10. Security considerations
 
