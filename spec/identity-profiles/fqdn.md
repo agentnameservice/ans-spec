@@ -36,8 +36,8 @@ proven on the agent-registration path, not through the `/v2/ans/identities` API.
    issued by the RA's private CA under [ANS-2 §3](../ans-2-versioned-naming.md#3-the-identity-certificate).
 
 Once domain control and certificate admission are complete, the registration proceeds to
-DNS verification. In a deployment using
-ANS-4, the RA reports `ACTIVE` after the TL acknowledges the signed `AGENT_REGISTERED` event
+DNS verification. The RA reports `ACTIVE` only after the TL acknowledges sealing the
+signed `AGENT_REGISTERED` event
 ([ANS-1 §4.3](../ans-1-registration.md#43-step-3--verify-dns-activation)).
 
 ## 3. Key source and selection

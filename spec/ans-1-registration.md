@@ -128,9 +128,9 @@ A DNSSEC-authenticated mismatch in those records blocks activation. For SVCB and
 the sealed event includes `dnsRecordsProvisioned[].dnssecVerified` when the resolver authenticated
 the answer. An active registration can still fail a client's DANE check.
 
-Once the records verify, an RA using ANS-4 persists the signed `AGENT_REGISTERED` event and
-submits it to the TL. The RA MUST wait for the TL to acknowledge the seal before
-committing `ACTIVE` and reporting success.
+Once the records verify, the RA persists the signed `AGENT_REGISTERED` event and submits
+it to the TL. The RA MUST wait for the TL to acknowledge the seal before committing
+`ACTIVE` or reporting success.
 A retry of `verifyDNS` replays the original event bytes and signature so the TL can recognize a duplicate.
 
 ### 4.4 The state machine
@@ -145,7 +145,7 @@ A retry of `verifyDNS` replays the original event bytes and signature so the TL 
                     ┌──────────────┐         ┌───────────────────┐
                     │ PENDING_DNS  │────────▶│ EXPIRED / REVOKED │
                     └──────┬───────┘         └───────────────────┘
-                           │ DNS verified and TL seal acknowledged where applicable
+                           │ DNS verified and TL seal acknowledged
                            ▼
                     ┌──────────────┐         ┌──────────────┐
                     │    ACTIVE    │────────▶│  DEPRECATED  │

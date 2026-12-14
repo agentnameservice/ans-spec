@@ -20,7 +20,8 @@ ANS-4 specifies:
 - Receipt distribution: live retrieval.
 - Optional checkpoint anchoring to the Hedera Consensus Service per HCS-14 and HCS-27 (§7).
 
-ANS-4 is **deployment-optional**. Single-tenant deployments with no cross-organizational trust MAY skip it.
+Every agent registration requires a TL seal before activation
+([ANS-1 §4.3](ans-1-registration.md#43-step-3--verify-dns-activation)).
 
 ANS-4 does **not** specify:
 
