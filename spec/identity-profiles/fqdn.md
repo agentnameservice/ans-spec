@@ -71,8 +71,12 @@ successor agent (ANS-0 §9, domain-loss continuity).
 
 ## 7. Outbound-fetch safety
 
-For DNS-01 the verifier checks the TXT record for the challenged name. For HTTP-01 it checks
-the issued challenge at the registered host under [RFC 8555 §8.3](https://www.rfc-editor.org/rfc/rfc8555#section-8.3).
+For DNS-01 the verifier checks the TXT record for the challenged name.
+
+For an HTTP challenge, the owner serves `keyAuthorization` at `httpPath` on the registered
+host. If the RA issues its own challenge without `keyAuthorization`, the owner serves the
+supplied `token` there instead. ACME HTTP-01 always requires the key authorization defined
+in [RFC 8555 §8.3](https://www.rfc-editor.org/rfc/rfc8555#section-8.3).
 
 ## 8. Error codes
 
