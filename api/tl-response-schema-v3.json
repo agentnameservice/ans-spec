@@ -42,7 +42,7 @@
             },
             {
               "type": "object",
-              "properties": {"type": {"type": "string", "enum": ["X509-OV-CLIENT", "X509-EV-CLIENT"]}}
+              "properties": {"type": {"type": "string", "enum": ["X509-DV-CLIENT", "X509-OV-CLIENT", "X509-EV-CLIENT"]}}
             }
           ]
         }
@@ -140,7 +140,18 @@
         },
         {
           "properties": {
-            "eventType": {"type": "string", "enum": ["AGENT_RENEWED", "AGENT_UPDATED", "AGENT_DEPRECATED"]},
+            "eventType": {"type": "string", "enum": ["AGENT_RENEWED"]},
+            "renewalStatus": {"type": "string", "enum": ["SUCCESS"]},
+            "attestations": {
+              "required": ["domainValidation", "dnsRecordsProvisioned", "serverCerts", "identityCerts"],
+              "properties": {"serverCerts": {"type": "array", "minItems": 1}}
+            }
+          },
+          "required": ["attestations", "expiresAt", "renewalStatus"]
+        },
+        {
+          "properties": {
+            "eventType": {"type": "string", "enum": ["AGENT_UPDATED", "AGENT_DEPRECATED"]},
             "attestations": {"required": ["domainValidation", "dnsRecordsProvisioned", "serverCerts", "identityCerts"]}
           },
           "required": ["attestations", "expiresAt"]

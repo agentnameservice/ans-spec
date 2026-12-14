@@ -25,7 +25,7 @@ ANS-1 does **not** specify the proof-of-control gate itself (ANS-0), the ANSName
 
 - **Registration**: an aggregate the RA owns, identified by `agentId`, carrying the ANSName (the host with an optional version prefix), operational metadata, status, and lifecycle history.
 - **AHP (Agent Hosting Platform)**: the operator that hosts the agent's code and manages its DNS and certificates. Submits the registration request.
-- **Lifecycle event**: an event the RA emits to the TL when a registration changes state. The emitted set is `AGENT_REGISTERED` (at activation) and `AGENT_REVOKED` (at revocation). `AGENT_RENEWED` and `AGENT_DEPRECATED` are reserved event types — defined in the TL event enums and accepted at ingest, but not emitted by the reference RA (§6.3).
+- **Lifecycle event**: an event the RA submits to the TL at activation (`AGENT_REGISTERED`), on Server Certificate renewal or Identity Certificate rotation (`AGENT_RENEWED`), or at revocation (`AGENT_REVOKED`).
 - **Identity Certificate**: an optional certificate binding the registration's ANSName, issued from the RA's private CA against an operator-submitted CSR. A registration without one registers, activates, and operates on its Server Certificate alone (§7.2).
 
 ## 3. The `RegistrationService` interface
@@ -95,7 +95,10 @@ Conformant implementations MUST gate identity-certificate issuance on the presen
 
 After publishing the production records, the AHP calls `verifyDNS(agentId)`. The RA queries the records live; a DNSSEC-authenticated mismatch blocks activation. TLSA, SVCB, and HTTPS lookups carry the resolver's DNSSEC Authenticated-Data result into the sealed event as `dnsRecordsProvisioned[].dnssecVerified`; TXT lookups do not carry the flag.
 
-When the records verify, the RA transitions the registration to `ACTIVE` and enqueues the `AGENT_REGISTERED` event to the ANS-4 TL in the same transaction. The event payload is constructed and signed once; retries replay the exact same bytes and signature (the TL dedupes by content hash).
+Once the records verify, an RA using ANS-4 persists the signed `AGENT_REGISTERED` event and
+submits it to the TL. The RA MUST wait for the TL to acknowledge the seal before
+committing `ACTIVE` and reporting success.
+A retry of `verifyDNS` replays the original event bytes and signature so the TL can recognize a duplicate.
 
 ### 4.4 The state machine
 
@@ -109,7 +112,7 @@ When the records verify, the RA transitions the registration to `ACTIVE` and enq
                     ┌──────────────┐         ┌───────────────────┐
                     │ PENDING_DNS  │────────▶│ EXPIRED / REVOKED │
                     └──────┬───────┘         └───────────────────┘
-                           │ published records verified
+                           │ DNS verified and TL seal acknowledged where applicable
                            ▼
                     ┌──────────────┐         ┌──────────────┐
                     │    ACTIVE    │────────▶│  DEPRECATED  │
@@ -123,16 +126,24 @@ When the records verify, the RA transitions the registration to `ACTIVE` and enq
 ```
 
 `REVOKED`, `FAILED`, and `EXPIRED` are terminal. Revocation is idempotent. Cancelling a pending
-registration transitions it to `REVOKED` without a TL event (no log entry exists for an agent that never
-reached `ACTIVE`), revoking any already-issued Identity Certificates at the private CA — except a
-`PENDING_VALIDATION` registration still awaiting its domain-control challenge, which is refused
-(`CANNOT_CANCEL`) and lapses to `EXPIRED` on its own; the pre-activation expiry sweep likewise emits no TL
-event.
+registration transitions it to `REVOKED` and revokes any already-issued Identity Certificates at
+the private CA. Cancellation MUST prevent further activation submissions and any in-flight
+`verifyDNS` from committing `ACTIVE`.
+
+If `AGENT_REGISTERED` may have reached the TL, the RA MUST durably record the cancellation and
+reconcile the submission with the TL. A missing acknowledgement alone does not establish failure.
+If the event seals, the RA MUST queue a signed `AGENT_REVOKED` for delivery before clearing the
+cancellation record. If activation was never submitted or definitively failed without sealing,
+there is no public registration to revoke. The outcome determines when the RA can release
+a versionless name under [ANS-2 §2.3](ans-2-versioned-naming.md#23-coexistence).
+
+The RA refuses an owner’s request to cancel a `PENDING_VALIDATION` registration still awaiting its domain-control
+challenge (`CANNOT_CANCEL`). The expiry sweep moves it to `EXPIRED` without a TL event.
 
 `DEPRECATED` and `FAILED` are defined states (`ACTIVE → DEPRECATED` a valid transition, `FAILED` a
 pending-side terminal), but no RA operation drives either today (§6.3).
 
-TL events fire only on the `ACTIVE` and `REVOKED` transitions. Everything before activation is RA-internal.
+Certificate renewal and rotation on an `ACTIVE` registration emit a TL event without changing its stored lifecycle status.
 
 ## 5. Identifiers
 
@@ -153,12 +164,13 @@ The RA emits the following events to the ANS-4 Transparency Log. Each event carr
 
 ### 6.1 `AGENT_REGISTERED`
 
-At activation the RA publishes the registration ID (`ansId`), assigned ANSName and agent
-details. The event carries the authorized certificate sets, verified DNS records, domain
-validation method, any declared metadata hashes, and the expiry calculated under §7.3.
-The identity certificate array is empty for a server-only registration.
+During `verifyDNS`, the RA submits the registration ID (`ansId`), assigned ANSName and
+agent details to the TL before committing `ACTIVE` (§4.3). The event carries the authorized
+certificate sets, verified DNS records, domain validation method, any declared metadata
+hashes, and the expiry calculated under §7.3.
 
-In V3, a versionless name omits `agent.version`. A versioned name carries the bare value,
+In V3, a server-only registration has an empty identity certificate array. A versionless
+name omits `agent.version`. A versioned name carries the bare value,
 such as `1.2.0`. The RA and TL MUST check that `ansName` matches the name formed from
 `agent.host` and the optional version under ANS-2. The V2 management routes can publish
 V3 events for existing registrations. [ANS-4 §4.1](ans-4-transparency.md#41-agent-event-formats)
@@ -173,13 +185,37 @@ revocation reason name token (`KEY_COMPROMISE`, `AFFILIATION_CHANGED`, `SUPERSED
 `CERTIFICATE_HOLD`, `PRIVILEGE_WITHDRAWN`, `AA_COMPROMISE`) — and `revokedAt`. AHP submissions use the
 friendlier short field name `reason`; the sealed event canonicalizes to `revocationReasonCode`.
 
-### 6.3 Reserved event types
+### 6.3 `AGENT_RENEWED`
 
-`AGENT_RENEWED` and `AGENT_DEPRECATED` are defined in the agent event schemas, accepted at TL
-ingest, and mapped by the TL's read-time badge and status-token derivations (`AGENT_DEPRECATED` →
-`DEPRECATED`). The reference RA emits neither today: the renewal lifecycle completes without a TL event, and
-no operation drives the `DEPRECATED` transition. The tokens are part of the wire contract and reserved for
-those flows.
+For each completed Server Certificate renewal (CSR or BYOC) or Identity Certificate rotation,
+the RA MUST sign an `AGENT_RENEWED` event with `renewalStatus: SUCCESS`. It MUST atomically commit
+the certificate change, operation completion, and signed event for delivery. API success can
+precede TL sealing.
+
+The RA MUST replay the original signed bytes on retry and deliver renewal snapshots for the same
+registration in commit order unless revocation supersedes them. A queued renewal MUST NOT delay
+revocation or restore a revoked registration.
+A pending, failed, or cancelled operation MUST NOT replace current certificate evidence or
+publish a successful renewal.
+
+Each event MUST carry the complete certificate snapshot at commit, including any changes already
+committed to the other group. Preserve current registration metadata, including applicable
+`metadataHashes`. Include every still-valid certificate in each group, so both old and new
+fingerprints are present during overlap. If all otherwise usable certificates in a required group
+have expired, retain the original fingerprint and `notAfter` of the last one to expire.
+The identity group is required only for a registration created with an Identity Certificate.
+Calculate the snapshot's `expiresAt` under [§7.3](#73-expiry).
+
+Follow [ANS-4 §4.1](ans-4-transparency.md#41-agent-event-formats) when adopting V3.
+V1 carries the primary fingerprints in `serverCert`
+and, when applicable, `identityCert`. Its `validServerCerts[]` and `validIdentityCerts[]` arrays
+carry each group's full snapshot with per-certificate `notAfter`. V2 and V3 carry the
+certificate sets in `serverCerts[]` and `identityCerts[]`. V3 includes both arrays.
+The event identifies the resulting certificate state without naming the operation. Its timestamp
+alone cannot establish when the RA last verified domain control.
+
+`AGENT_DEPRECATED` remains reserved in V1 and V2. The TL accepts it and derives `DEPRECATED`
+status, but the reference RA has no operation that emits it.
 
 ### 6.4 Identity events (V2)
 
@@ -204,12 +240,12 @@ never stored on the registration; the list response carries no identities field.
 
 ## 7. Lifecycle operations
 
-| Operation | Trigger | AHP submits | RA processes | RA seals | DNS effect |
+| Operation | Trigger | AHP submits | RA processes | Event submitted to TL | DNS effect |
 | --- | --- | --- | --- | --- | --- |
 | **Separate registration** | Owner chooses a distinct ANSName | A new registration request | Validates the requested name, owner, domain and credentials | `AGENT_REGISTERED` on activation | AHP publishes the new registration's records alongside those still in use |
-| **Renewal (Server Certificate)** | Certificate approaching expiration | A renewal submission (CSR or BYOC) on the renewal routes | Re-proves domain control at renewal verify-acme (DNS-01 TXT or HTTP-01), then finalizes the order and delivers the fresh certificate | Nothing today (`AGENT_RENEWED` reserved — §6.3) | None |
-| **Identity-certificate rotation** | Key roll on an identity-bearing registration | A fresh `identityCsrPEM` | Issues a new Identity Certificate at the private CA. Additive: the prior certificate remains valid until it expires. No fresh domain-control proof. `ACTIVE` registrations only; a registration created without an Identity CSR is refused (`IDENTITY_CSR_NOT_PERMITTED`, 409) | Nothing | AHP updates any published fingerprint records per ANS-3 |
-| **Revocation** | Agent shutdown or version retirement | `reason` (RFC 5280 reason name token) | Revokes Identity Certificates at the issuing private CA (Server Certificates are not revoked at their issuer) and transitions the registration | `AGENT_REVOKED` | The revocation response lists `dnsRecordsToRemove`; the AHP removes them. The list leaves out values another live registration on the host still uses ([ANS-3 §3](ans-3-dns-publication.md#3-record-set-and-child-label-structure)) |
+| **Renewal (Server Certificate)** | Certificate approaching expiration | A renewal submission (CSR or BYOC) on the renewal routes | Validates domain control (DNS-01 TXT or HTTP-01) and issues the CSR certificate or accepts the BYOC certificate | `AGENT_RENEWED` (§6.3) | None |
+| **Identity-certificate rotation** | Key roll on an identity-bearing registration | A fresh `identityCsrPEM` | Issues a new Identity Certificate at the private CA. Additive: the prior certificate remains valid until it expires. No fresh domain-control proof. `ACTIVE` registrations only; a registration created without an Identity CSR is refused (`IDENTITY_CSR_NOT_PERMITTED`, 409) | `AGENT_RENEWED` (§6.3) | None |
+| **Revocation** | Agent shutdown or version retirement | `reason` (RFC 5280 reason name token) | Revokes Identity Certificates at the issuing private CA (Server Certificates are not revoked at their issuer) and transitions the registration | `AGENT_REVOKED` | The AHP removes only the values it can release under [ANS-3 §3](ans-3-dns-publication.md#3-record-set-and-child-label-structure) |
 
 One exception to the renewal re-proof: a CSR renewal whose provider order arrives with no challenges (ACME
 authorization reuse inside the provider's validity window) finalizes directly — the re-proof is the
@@ -227,9 +263,9 @@ If the owner chooses a separate registration on the same host, the RA applies th
 [ANS-2 coexistence rules](ans-2-versioned-naming.md#23-coexistence). To retire a registration
 that another replaces, the owner revokes the old registration with reason `SUPERSEDED`. The
 TL records `AGENT_REVOKED` and the old registration's status becomes `REVOKED`, a terminal
-state. The owner removes a DNS value listed in the revocation response only if no other
-live registration still uses it. A verifier holding an earlier status token
-can continue to accept it within the [ANS-6 freshness limits](ans-6-agent-authentication.md#111-revocation-latency).
+state. Before removing a listed DNS value, the owner checks whether another registration
+uses it or has been asked to publish it for activation ([ANS-3 §3](ans-3-dns-publication.md#3-record-set-and-child-label-structure)).
+A verifier holding an earlier status token can continue to accept it within the [ANS-6 freshness limits](ans-6-agent-authentication.md#111-revocation-latency).
 
 ### 7.2 Registrations without an Identity Certificate
 
@@ -241,9 +277,9 @@ CSR (§7 table); the owner needs a separate registration to obtain an Identity C
 
 ### 7.3 Expiry
 
-The RA MUST calculate the `expiresAt` it seals in `AGENT_REGISTERED` ([§6.1](#61-agent_registered))
-by taking the latest certificate expiry within each required certificate group, then the earliest
-of those group expirations:
+For both `AGENT_REGISTERED` and `AGENT_RENEWED`, the RA MUST calculate `expiresAt` from the
+certificates in that event. Take the latest certificate expiry within each required group, then
+the earliest of those group expirations.
 
 ```text
 serverExpiry   = max(server certificate notAfter values)
@@ -256,34 +292,29 @@ ordering their text representations. A certificate's validity period includes it
 (RFC 5280 §4.1.2.5). A group has lapsed due to expiration when the current instant is later than
 its latest `notAfter`.
 
-"Latest" means the furthest `notAfter`, not the most recently issued certificate. The groups contain
-every certificate in the registration's sealed `AGENT_REGISTERED` attestation, whether or not it has
-since expired. Later expiry or revocation does not remove a certificate from that historical evidence
-or recalculate the sealed `expiresAt`. The same calculation applies to the V1 and V2 certificate
-representations.
+"Latest" means the furthest `notAfter` in the group. Once sealed, each event retains its original
+certificate evidence and `expiresAt`, including after a later renewal, expiry, or revocation.
+The same calculation applies to V1, V2 and V3.
 
 Server Certificates are required. Identity Certificates are required for a registration that opted
 into Identity Certificates; for a registration created without them ([§7.2](#72-registrations-without-an-identity-certificate)),
-`expiresAt = serverExpiry`. Every required group MUST contain at least one certificate at activation.
-The RA MUST NOT seal an activation attestation with a missing or empty required group, omit that group
-to extend validity, or substitute an expiry for an undefined `max()`. After activation, a required
-group's expiry remains the latest `notAfter` among all certificates sealed for that group, including
-expired ones.
+`expiresAt = serverExpiry`. Every required group MUST contain at least one certificate in each
+snapshot. The RA MUST NOT omit a required group to extend validity or substitute an expiry for
+an undefined `max()`.
 
 On a registration whose stored RA status remains `ACTIVE`, expiry of another required certificate group
-MUST NOT by itself block Server Certificate renewal. Renewal success describes certificate issuance;
-registration validity requires usable certificates in every required group. Renewal and identity-certificate
-rotation seal no TL event under [§6.3](#63-reserved-event-types) and [§7](#7-lifecycle-operations).
-A certificate issued after activation therefore does not update the sealed `AGENT_REGISTERED` evidence
-or the `expiresAt` visible to TL consumers.
+MUST NOT by itself block Server Certificate renewal. If either operation changes one group while
+the other remains lapsed, the new snapshot still yields `EXPIRED`. See the
+[partial-renewal example](examples/ans-1-examples.md#a5-renewal-while-the-other-certificate-group-is-expired).
 
 An older certificate expiring during an overlap period does not expire the registration while each
 required group still has a valid replacement in the sealed evidence. Each certificate remains subject to
 its own validity and revocation checks: the aggregate expiry does not extend an individual certificate's
 validity or make a revoked certificate usable. See the [overlap example](examples/ans-1-examples.md#a4-certificate-expiry-during-overlap).
 
-Certificate lapse does not change RA state on an `ACTIVE` registration and emits no event; the TL derives
-`WARNING` and `EXPIRED` at read time from the sealed `expiresAt` (ANS-4). The RA's expiry sweep applies only to
+Certificate lapse on an `ACTIVE` registration leaves the RA state unchanged and emits no event. The TL
+derives `WARNING` and `EXPIRED` at read time from the current certificate snapshot's `expiresAt`
+([ANS-4 §5.2](ans-4-transparency.md#52-receipts-status-tokens-checkpoints)). The RA's expiry sweep applies only to
 pending registrations: a lapsed `PENDING_VALIDATION` row is retired to `EXPIRED` without a TL event.
 
 ## 8. RA key management
@@ -312,8 +343,8 @@ A conformant ANS-1 implementation:
 3. Gates Identity Certificate issuance on the presence of a pending Identity CSR (the verify-acme rule, §4.2), never unconditionally on lifecycle entry.
 4. Enforces ANSName uniqueness and coexistence at registration under ANS-2 §2.3.
 5. Never generates, holds, or accesses an agent's private keys, and does not persist proven public keys as live state (key transience per [ANS-0 §4](ans-0-identity-anchor.md#4-the-verified-identity-object)).
-6. Emits `AGENT_REGISTERED` at activation and `AGENT_REVOKED` at revocation to the ANS-4 TL, constructing and signing each event payload once and replaying the exact bytes and signature on retry.
-7. Honors the lifecycle state machine (§4.4) and produces TL events only on the `ACTIVE` and `REVOKED` transitions.
+6. Emits `AGENT_REGISTERED` at activation, `AGENT_RENEWED` on completed server renewal or identity rotation (§6.3), and `AGENT_REVOKED` at revocation. Signs each event once and replays its exact bytes and signature on retry.
+7. Honors the lifecycle state machine (§4.4).
 8. Exposes an owner-scoped `list(filter)` operation that supports `agentHost` filtering.
 
 ## 10. Security considerations
@@ -321,21 +352,21 @@ A conformant ANS-1 implementation:
 ### 10.1 Reputation continuity and operator changes
 
 When a domain transfers ownership, the FQDN persists but the operator does not. Reputation accumulated under
-the old operator must not silently transfer to the new one. The registration model bounds the exposure through
-re-proof: domain control is re-proven at every renewal and every new registration (the challenge gate
-is unconditional, subject to the ACME authorization-reuse window noted in §7), so a party that no longer
-controls the domain cannot renew or extend the registration. A
-failed re-proof fails that renewal — the registration is not auto-revoked — and the certificates lapse on
-their own schedule, surfacing as the TL's read-time `WARNING`/`EXPIRED` derivation. Revoking a live
-registration is an operator or RA action (`AGENT_REVOKED`); downstream consumers evaluate staleness from the
-sealed event timestamps.
+the old operator must not silently transfer to the new one. Domain validation is required on each
+new registration and Server Certificate renewal, subject to ACME authorization reuse (§7).
+A failed proof fails that renewal. The existing certificates lapse on their own schedule, and the
+TL derives `WARNING` and `EXPIRED` at read time. Revoking a live registration is an operator or
+RA action (`AGENT_REVOKED`). Consumers measuring domain-control staleness need evidence of when
+validation occurred. An `AGENT_RENEWED` timestamp alone cannot establish that time (§6.3).
 
 ### 10.2 Failure modes
 
 | Scenario | Consequence | RA response |
 | --- | --- | --- |
 | AHP unavailable for extended period | Certificates expire; TLS fails | The RA cannot auto-renew (the AHP owns its private keys). RA state is unchanged; the TL derives `WARNING` and then `EXPIRED` at read time from the sealed `expiresAt` |
-| TL unavailable | Agent-lane event delivery is deferred | Agent-lane events queue in the transactional outbox and replay byte-for-byte until the TL accepts them; activation commits locally with the event enqueued. Identity-lane writes (ANS-0) instead fail closed with `TL_UNAVAILABLE` |
+| TL unavailable during activation | The registration remains `PENDING_DNS` | Return `503 TL_UNAVAILABLE`. The AHP can retry `verifyDNS` (§4.3). |
+| TL unavailable after server renewal or identity rotation | The certificate change commits locally with its signed snapshot queued for delivery | Retry the original signed bytes unless revocation supersedes the renewal (§6.3). |
+| TL unavailable during an identity-lane write (ANS-0) | The write fails closed | Return `503 TL_UNAVAILABLE`. |
 
 ## Appendix A: Worked examples (non-normative)
 

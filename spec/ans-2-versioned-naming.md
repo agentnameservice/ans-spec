@@ -61,19 +61,21 @@ but only one account may acquire the host at activation. A pending request reser
 name without granting its account rights to the rest of the host.
 
 When one account activates a registration on a host, the RA cancels every other account's
-pending request for that host. A cancelled request ends as `REVOKED` with no TL event
-([ANS-1 §4.4](ans-1-registration.md#44-the-state-machine)). A verify-acme or verify-dns call
-on a cancelled request returns `409 AGENT_HOST_TAKEN`.
+pending request for that host. The RA marks the cancelled request `REVOKED` and resolves
+any activation already submitted to the TL under [ANS-1 §4.4](ans-1-registration.md#44-the-state-machine).
+A verify-acme or verify-dns call on a request cancelled for this reason returns
+`409 AGENT_HOST_TAKEN`.
 
 A request for a name that is assigned to another registration conflicts
 (`409 ANS_NAME_TAKEN`). A versioned name stays assigned after any accepted registration
 request, including one that failed before activation and one that was later revoked.
 
 A versionless name stays assigned while its registration is pending, ACTIVE or DEPRECATED.
-It becomes available again in two cases:
-
-- The request expires, fails or is cancelled before activation.
-- The registration is revoked and the TL has sealed its `AGENT_REVOKED` event.
+If a request expires, fails or is cancelled, the RA may release the name once it has
+established that `AGENT_REGISTERED` never sealed and cannot still seal. While the outcome
+is unknown, the name MUST remain reserved. If `AGENT_REGISTERED` sealed, even for a
+request the RA cancelled, the name becomes available only after the TL seals
+`AGENT_REVOKED` for that registration.
 
 A new registration under a released name gets its own ID and passes the usual domain checks.
 It does not inherit the earlier registration's signed history, certificates or linked

@@ -87,12 +87,15 @@ continue to follow the A, AAAA, or CNAME.
 | Badge | `_ans-badge.{agentHost}` | TXT | family (every profile) | TL badge URL for verification (§6.3) | Yes |
 | Server DANE | `_{port}._tcp.{agentHost}` | TLSA | family (every profile) | Server Certificate fingerprint (`3 0 1`, selector 0); one per distinct TLS endpoint port (§6.3) | No (verify-side enforces a match when DNSSEC-validated) |
 
-Registrations on one host share DNS record sets. On revocation, the RA identifies which record
-values the owner can remove. The `dnsRecordsToRemove` list in the revocation response MUST
-omit every value that another ACTIVE or DEPRECATED registration at that RA on the same host
-still announces, including identical SVCB, HTTPS or TLSA records. The owner MUST also keep a
-listed value that a registration at another RA still uses. Independent badge locators can be
-removed individually.
+Registrations on one host can share individual DNS record values. On revocation, the RA
+MUST omit from `dnsRecordsToRemove` any value another ACTIVE or DEPRECATED registration
+on that host at that RA still uses, and any value it has asked a `PENDING_DNS`
+registration on the host to publish. For example, two registrations can announce the
+same SVCB value while publishing separate badge locators.
+
+Before deleting a listed value, the DNS owner MUST check whether another registration on
+the host uses it or needs it for activation, including registrations at other RAs. The
+owner removes the value only when no such registration needs it.
 
 ### 3.1 Discoverer fallback chain
 
@@ -136,7 +139,7 @@ above).
 | Actor | Initial registration tasks | Ongoing lifecycle tasks | Deregistration tasks |
 | --- | --- | --- | --- |
 | **AHP** | Owns domain, obtains DNS write credential, manages A/AAAA records. Provisions ANS records using content the RA generates | Autonomous DNS updates, monitors renewals, submits config changes | Submits deregistration request, revokes RA access |
-| **RA** | Generates ACME challenge, verifies record, generates permanent record content | Validates domain control for applicable registration operations and supplies updated record content | Identifies record values that can be removed |
+| **RA** | Generates ACME challenge, verifies record, generates permanent record content | Validates domain control for registration and Server Certificate renewal under [ANS-1 §7](ans-1-registration.md#7-lifecycle-operations) and supplies updated record content | Identifies record values that can be removed |
 | **DNS provider** | Hosts authorization endpoint, processes AHP's API requests to provision ANS records | Processes AHP's modification requests | Processes deletion requests from the AHP |
 
 A CNAME at the agent's FQDN blocks apex-level HTTPS and SVCB records (RFC 1034 §3.6.2) but does not
@@ -403,4 +406,4 @@ _8443._tcp.ai-agent.acmecorp.com. 3600 IN TLSA 3 0 1 a1b2c3d4e5f6a7b8c9d0e1f2a3b
 - With `["ANS_DNSAID", "ANS_TXT"]`, both families' discovery records coexist; the `_ans` TXT rows carry the required signal and the SVCB rows are `Required=false` (§6.4).
 - The composed canonical order sealed into `dnsRecordsProvisioned[]` is `[_ans TXT×N, HTTPS, SVCB×N, badge, TLSA×ports]`.
 - Server DANE TLSA is per distinct TLS port; both 443 and 8443 carry the same full-certificate fingerprint (the cert is FQDN-scoped, not per-port).
-- When the v2.1.0 registration is revoked, its badge locator can be removed. Shared record values stay in DNS while another registration uses them.
+- When the v2.1.0 registration is revoked, its badge locator can be removed. Shared values stay in DNS while another registration uses them or needs them for activation.

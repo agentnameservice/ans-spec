@@ -3,14 +3,10 @@ info:
   title: ANS Transparency Log API
   version: "2.0.0"
   description: |
-    Registration Authorities submit signed agent events using the route for the
-    event format. The log publishes new agent events in V3 and preserves the
-    original format of earlier entries. Badge and audit reads identify the
-    format of each entry in `schemaVersion`. Verified Identity events use V2.
-
-    A new registration carries `issuedAt` and the activation evidence in
-    ANS-1 §6.1. An exact retry returns the original entry, including when
-    an earlier registration was sealed without that evidence.
+    Submit each signed agent event on the route for its format. An RA adopting
+    V3 uses it for newly constructed agent events, including changes to existing
+    registrations. Badge and audit reads identify each entry's original format
+    in `schemaVersion`. Verified Identity events use V2.
 
 servers:
   - url: http://localhost:18081
@@ -44,65 +40,90 @@ paths:
   /v1/internal/agents/event:
     post:
       tags: [Transparency Log]
-      summary: Append a signed V1 agent event
+      summary: Append a signed V1 agent event to the log
       operationId: appendEvent
-      parameters:
-        - $ref: '#/components/parameters/ProducerSignature'
+      parameters: &agentEventSignature
+        - name: X-Signature
+          in: header
+          required: true
+          description: |
+            Detached JWS compact serialization over the raw request
+            body. Header shape:
+            `{alg:ES256, kid:<producer-keyId>, typ:JWT, timestamp:<unix-seconds>, raid:<raId>}`.
+            The `raid` value must match the `raId` in the body.
+          schema:
+            type: string
       requestBody:
         required: true
+        description: &agentEventBody |
+          JCS-canonicalized inner producer event (≤ 256 KiB). After producer
+          authentication, an exact retry on the original route returns the
+          existing append result. Before appending a new leaf, the TL MUST
+          validate it against `NewV1AgentEvent` on V1 or `NewV2AgentEvent` on
+          V2. For a renewal it also checks the registration's required
+          certificate groups (ANS-4 §§4 and 5.2).
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ProducerEventV1'
-      responses:
+              $ref: '#/components/schemas/V1AgentEvent'
+      responses: &agentEventResponses
         '200':
-          $ref: '#/components/responses/EventAppended'
+          description: |
+            The event has been sealed. An exact retry returns the original
+            log position with `duplicate: true`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppendResponse'
         '413':
-          $ref: '#/components/responses/EventTooLarge'
+          description: Request body exceeds 256 KiB.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '422':
-          $ref: '#/components/responses/InvalidEvent'
+          description: |
+            Body fails validation. Codes include
+            `NO_PRODUCER_SIGNATURE`, `INVALID_SIGNATURE_HEADER`,
+            `NOT_FOUND_PRODUCER_KEY`, `INVALID_PRODUCER_KEY`,
+            `MISMATCH_SIGNATURE`, `RAID_MISMATCH`, `INVALID_EVENT`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
 
   /v2/internal/agents/event:
     post:
       tags: [Transparency Log]
-      summary: Append a signed V2 agent event
+      summary: Append a signed V2 agent event to the log
       operationId: appendEventV2
-      parameters:
-        - $ref: '#/components/parameters/ProducerSignature'
+      parameters: *agentEventSignature
       requestBody:
         required: true
+        description: *agentEventBody
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ProducerEventV2'
-      responses:
-        '200':
-          $ref: '#/components/responses/EventAppended'
-        '413':
-          $ref: '#/components/responses/EventTooLarge'
-        '422':
-          $ref: '#/components/responses/InvalidEvent'
+              $ref: './tl-response-schema-v2.json#/definitions/Event'
+      responses: *agentEventResponses
 
   /v3/internal/agents/event:
     post:
       tags: [Transparency Log]
-      summary: Append a signed V3 agent event
+      summary: Append a signed V3 agent event to the log
       operationId: appendEventV3
-      parameters:
-        - $ref: '#/components/parameters/ProducerSignature'
+      parameters: *agentEventSignature
       requestBody:
         required: true
+        description: |
+          A JCS-canonicalized V3 agent event (≤ 256 KiB). After authenticating
+          the producer, the TL returns the original result for an exact retry.
+          New events must meet the V3 schema and registration rules in ANS-4 §4.1.
         content:
           application/json:
             schema:
               $ref: './tl-response-schema-v3.json#/definitions/Event'
-      responses:
-        '200':
-          $ref: '#/components/responses/EventAppended'
-        '413':
-          $ref: '#/components/responses/EventTooLarge'
-        '422':
-          $ref: '#/components/responses/InvalidEvent'
+      responses: *agentEventResponses
 
   # ──────────────────────────────────────────────────────────────
   # Transparency Log — verifier reads (public under public-read)
@@ -112,9 +133,9 @@ paths:
       tags: [Transparency Log]
       summary: Current badge for an agent
       description: |
-        Returns the reference-shaped TransparencyLog envelope for the
-        agent's most recent event — including the full inclusion
-        proof so clients can verify without a separate tile walk.
+        Returns the signed envelope supplying the agent's latest eligible
+        certificate evidence and its current lifecycle status (ANS-4 §5.2).
+        The inclusion proof is available once the checkpoint covers the entry.
       operationId: getBadge
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
@@ -206,9 +227,11 @@ paths:
         asserting the agent's current lifecycle state plus enough
         identity data (cert fingerprints, metadata hashes) that
         verifiers can check a connection without hitting the badge
-        endpoint. AHPs fetch this every ~30 minutes and staple it
-        alongside the receipt in the Agent Card — analogous to OCSP
-        stapling in TLS.
+        endpoint. Newly issued tokens list the still-valid server and identity
+        fingerprints from the same eligible snapshot as the badge, including
+        overlap. The token's `exp` is bounded by its configured lifetime,
+        the snapshot's `expiresAt`, and each listed certificate's known
+        `notAfter`. AHPs staple the token alongside the receipt in the Agent Card.
 
         Content-Type: `application/ans-status-token+cbor`.
         Do not attempt to parse as JSON.
@@ -231,9 +254,9 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '410':
           description: |
-            Agent is in a terminal state (EXPIRED or REVOKED). Status
-            tokens are not issued for terminal-state agents; stop
-            polling and fall back to the badge for final status.
+            The badge reports EXPIRED or REVOKED. For EXPIRED, token issuance
+            resumes if a sealed renewal restores every required certificate
+            group on an ACTIVE registration. REVOKED is terminal.
           content:
             application/problem+json:
               schema:
@@ -649,8 +672,9 @@ paths:
       tags: [Tlog Tiles]
       summary: TL event JSON schema for a given version
       description: |
-        Returns the JSON Schema for a sealed agent payload (logId and producer)
-        in the requested version. Earlier schemas remain available to readers.
+        Returns the JSON schema for the requested TL event version.
+        V0 describes historical events. V1, V2, and V3 describe the payload
+        (`logId` and `producer`) for their respective agent event versions.
       operationId: getSchemaByVersion
       parameters:
         - name: version
@@ -946,35 +970,7 @@ components:
         configured admin-groups list. Verifier GETs are anonymous
         when `cfg.auth.public-read: true`.
 
-  responses:
-    EventAppended:
-      description: The entry was sealed. Retrying the same event returns its existing log position.
-      content:
-        application/json:
-          schema: { $ref: '#/components/schemas/AppendResponse' }
-    EventTooLarge:
-      description: The signed body exceeds 256 KiB.
-      content:
-        application/problem+json:
-          schema: { $ref: '#/components/schemas/Problem' }
-    InvalidEvent:
-      description: |
-        The signature, producer, event format or registration transition
-        is invalid. Codes include `NO_PRODUCER_SIGNATURE`,
-        `INVALID_SIGNATURE_HEADER`, `NOT_FOUND_PRODUCER_KEY`,
-        `INVALID_PRODUCER_KEY`, `MISMATCH_SIGNATURE`, `RAID_MISMATCH`,
-        `INVALID_EVENT`.
-      content:
-        application/problem+json:
-          schema: { $ref: '#/components/schemas/Problem' }
-
   parameters:
-    ProducerSignature:
-      name: X-Signature
-      in: header
-      required: true
-      description: Detached JWS over the JCS-encoded event. The protected raid identifies its RA and matches raId.
-      schema: { type: string }
     AgentIdPath:
       name: agentId
       in: path
@@ -994,23 +990,21 @@ components:
 
   schemas:
     # ── Ingest ─────────────────────────────────────────────────
-    ProducerEventV1:
+    V1AgentEvent:
       type: object
-      description: |
-        V1 agent event. DNS records are keyed by name. Each certificate
-        family has a single certificate and may include a rotation list.
+      description: V1 agent event carried in a signed submission or a sealed entry.
       required: [ansId, ansName, eventType, timestamp, raId, agent]
       properties:
         ansId:      { type: string, format: uuid }
         ansName:    { type: string, example: "ans://v1.0.0.agent.example.com" }
         eventType:
           type: string
-          enum: [AGENT_REGISTERED, AGENT_RENEWED, AGENT_REVOKED, AGENT_DEPRECATED, AGENT_REGISTRATION, DOMAIN_VALIDATION, AGENT_ACTIVE, AGENT_REVOCATION]
+          enum: [AGENT_REGISTERED, AGENT_RENEWED, AGENT_REVOKED, AGENT_DEPRECATED, AGENT_UPDATED, AGENT_REGISTRATION, DOMAIN_VALIDATION, AGENT_ACTIVE, AGENT_REVOCATION]
         raId:       { type: string, example: "ans-ra-local" }
         issuedAt:   { type: string, format: date-time }
         expiresAt:  { type: string, format: date-time }
         timestamp:  { type: string, format: date-time }
-        renewalStatus: { $ref: './tl-response-schema-v2.json#/definitions/Event/properties/renewalStatus' }
+        renewalStatus: { type: string, enum: [SUCCESS, PENDING, FAILED] }
         agent: { $ref: './tl-response-schema-v2.json#/definitions/Agent' }
         attestations:
           type: object
@@ -1031,8 +1025,69 @@ components:
               type: array
               items: { $ref: './tl-response-schema-v2.json#/definitions/CertificateExtended' }
 
-    ProducerEventV2:
-      $ref: './tl-response-schema-v2.json#/definitions/Event'
+    NewV1AgentEvent:
+      description: Admission requirements for a new leaf on the V1 agent route.
+      allOf:
+        - $ref: '#/components/schemas/V1AgentEvent'
+        - oneOf:
+            - properties:
+                eventType: { type: string, enum: [AGENT_REGISTERED, AGENT_DEPRECATED, AGENT_REVOKED] }
+            - allOf:
+                - $ref: '#/components/schemas/NewRenewal'
+                - properties:
+                    attestations:
+                      required: [serverCert, validServerCerts]
+                      properties:
+                        validServerCerts: { $ref: '#/components/schemas/RenewalCertificateList' }
+                        validIdentityCerts: { $ref: '#/components/schemas/RenewalCertificateList' }
+                      oneOf:
+                        - required: [identityCert, validIdentityCerts]
+                        - not:
+                            anyOf:
+                              - required: [identityCert]
+                              - required: [validIdentityCerts]
+
+    NewV2AgentEvent:
+      description: Admission requirements for a new leaf on the V2 agent route.
+      allOf:
+        - $ref: './tl-response-schema-v2.json#/definitions/Event'
+        - required: [issuedAt]
+          properties:
+            agent:
+              properties:
+                version: { type: string, pattern: '^\d+\.\d+\.\d+$' }
+          oneOf:
+            - required: [attestations]
+              properties:
+                eventType: { type: string, enum: [AGENT_REGISTERED, AGENT_DEPRECATED] }
+            - properties:
+                eventType: { type: string, enum: [AGENT_REVOKED] }
+            - allOf:
+                - $ref: '#/components/schemas/NewRenewal'
+                - properties:
+                    attestations:
+                      required: [serverCerts]
+                      properties:
+                        serverCerts: { $ref: '#/components/schemas/RenewalCertificateList' }
+                        identityCerts: { $ref: '#/components/schemas/RenewalCertificateList' }
+
+    NewRenewal:
+      description: |
+        Each new renewal submission carries the complete resulting certificate
+        snapshot as defined in ANS-1 §6.3. The RA retains every still-valid
+        certificate, or the last-expiring one in a lapsed required group.
+      required: [issuedAt, expiresAt, attestations, renewalStatus]
+      properties:
+        eventType: { type: string, enum: [AGENT_RENEWED] }
+        renewalStatus: { type: string, enum: [SUCCESS] }
+
+    RenewalCertificateList:
+      type: array
+      minItems: 1
+      items:
+        allOf:
+          - $ref: './tl-response-schema-v2.json#/definitions/CertificateExtended'
+          - required: [notAfter]
 
     AppendResponse:
       type: object
@@ -1055,30 +1110,37 @@ components:
     # ── Badge + audit ─────────────────────────────────────────
     TransparencyLog:
       type: object
-      description: A sealed entry with its inclusion proof and current status. The event family and schemaVersion identify its payload format.
-      required: [payload, schemaVersion, signature, status, merkleProof]
+      description: |
+        Reference-shaped envelope carrying one event + its inclusion
+        proof when the checkpoint covers the entry. The signed `payload`
+        contains `logId` and `producer`. Historical renewal events may omit
+        `renewalStatus` or record PENDING or FAILED. ANS-4 §5.2 defines
+        which renewal snapshots can supply current certificate evidence.
+      required: [payload, schemaVersion, signature, status]
       oneOf:
         - properties:
-            schemaVersion: { type: string, enum: [V1] }
+            schemaVersion: { enum: [V1] }
             payload:
               properties:
                 producer:
                   properties:
-                    event: { $ref: '#/components/schemas/ProducerEventV1' }
+                    event: { $ref: '#/components/schemas/V1AgentEvent' }
         - properties:
-            schemaVersion: { type: string, enum: [V2] }
+            schemaVersion: { enum: [V2] }
             payload:
               properties:
                 producer:
                   properties:
                     event:
                       oneOf:
-                        - $ref: '#/components/schemas/ProducerEventV2'
+                        - $ref: './tl-response-schema-v2.json#/definitions/Event'
                         - $ref: '#/components/schemas/IdentityProducerEvent'
         - properties:
-            schemaVersion: { type: string, enum: [V3] }
+            schemaVersion: { enum: [V3] }
             payload: { $ref: './tl-response-schema-v3.json#/definitions/Payload' }
       properties:
+        merkleProof:
+          $ref: '#/components/schemas/MerkleProof'
         payload:
           type: object
           required: [logId, producer]
@@ -1088,10 +1150,9 @@ components:
               type: object
               required: [event, keyId, signature]
               properties:
-                keyId: { type: string }
-                signature: { type: string }
-        merkleProof:
-          $ref: '#/components/schemas/MerkleProof'
+                keyId:     { type: string }
+                signature: { type: string, description: "Detached JWS" }
+        schemaVersion: { type: string, enum: [V1, V2, V3] }
         signature:     { type: string, description: "TL attestation (detached JWS)" }
         status:
           type: string
