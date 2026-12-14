@@ -326,12 +326,10 @@ expired or revoked key. When the event carries a `raId`, it MUST match the prote
 `raid`. The TL then applies the event and lifecycle rules in §4. The operator may impose
 additional restrictions on submissions.
 
-Producer-key registration:
-
-1. The operator generates the producer key pair under the RA's key manager; the private key never leaves the RA instance.
-2. The operator registers the public key with the TL (`POST /internal/v1/producer-keys`, admin-gated), supplying the client-chosen `key_id`, the `ra_id`, `public_key_pem` (SPKI), `algorithm` (`ES256`), and the required `valid_from` and `expires_at` window (`valid_from` must precede `expires_at`). A duplicate `key_id` is rejected (409). Bootstrap seeding via configuration is equivalent.
-3. The TL stores the key under `(ra_id, key_id)` and returns the `key_id`, `status`, and a `fingerprint` of the registered key.
-4. The RA carries the `kid` and `raid` in the protected header of every statement signature.
+The TL's producer-key API accepts the instance identifier, chosen key ID, ES256 public key
+and validity window at `POST /internal/v1/producer-keys`. The private key stays with the RA.
+The TL returns the registered key's ID, status and fingerprint. A duplicate key ID returns
+`409`. An operator can also provision the enrollment for the instance.
 
 Rotation uses an overlap window: new keys are registered with future `valid_from` dates; both old and new
 remain active during the transition. Expiry and revocation both gate **new** ingest — an expired or revoked
