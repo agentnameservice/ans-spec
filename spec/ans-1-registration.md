@@ -164,7 +164,10 @@ The TL wire envelopes carry an optional `providerId` field on agent events, but 
 
 ## 6. Event set
 
-The RA emits the following events to the ANS-4 Transparency Log. Each event carries the RA instance ID (`raId`) and the RA's producer signature, and is sealed by the TL before becoming visible to consumers.
+The RA signs each event it submits to the Transparency Log. The event's `raId` identifies
+the running RA instance that signed it. Another enrolled instance can sign a later
+event for the same registration under its own `raId` ([ANS-4 §6](ans-4-transparency.md#6-producer-authentication)).
+The event becomes visible to consumers when the log seals it.
 
 New agent events omit TLSA from `dnsRecordsProvisioned`, even when an earlier signed event
 listed it. TL readers MUST NOT require a TLSA entry. Deployments upgrade readers that require
@@ -182,8 +185,8 @@ In V3, a server-only registration has an empty identity certificate array. A ver
 name omits `agent.version`. A versioned name carries the bare value,
 such as `1.2.0`. The RA and TL MUST check that `ansName` matches the name formed from
 `agent.host` and the optional version under ANS-2. The V2 management routes can publish
-V3 events for existing registrations. [ANS-4 §4.1](ans-4-transparency.md#41-agent-event-formats)
-defines the transition and the treatment of previously signed events.
+V3 events for existing registrations. The registration keeps its name and ID as it moves to
+V3 under [ANS-4 §4.1](ans-4-transparency.md#41-agent-event-formats).
 
 A worked example payload appears in the [ANS-1 worked examples](examples/ans-1-examples.md).
 
@@ -215,7 +218,9 @@ have expired, retain the original fingerprint and `notAfter` of the last one to 
 The identity group is required only for a registration created with an Identity Certificate.
 Calculate the snapshot's `expiresAt` under [§7.3](#73-expiry).
 
-Follow [ANS-4 §4.1](ans-4-transparency.md#41-agent-event-formats) when adopting V3.
+If the original domain-validation method is unavailable, a renewal that verifies domain
+control records the method actually verified. [ANS-4 §4.1](ans-4-transparency.md#41-agent-event-formats)
+defines when an existing registration can still publish in its current format.
 V1 carries the primary fingerprints in `serverCert`
 and, when applicable, `identityCert`. Its `validServerCerts[]` and `validIdentityCerts[]` arrays
 carry each group's full snapshot with per-certificate `notAfter`. V2 and V3 carry the

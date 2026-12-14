@@ -120,8 +120,35 @@ The TL producer-key admin API (`POST /internal/v1/producer-keys`, admin-gated) u
 | `key_id` | Unique key identifier, chosen by the operator |
 | `public_key_pem` | PEM-wrapped SPKI public key |
 | `algorithm` | Signing algorithm (`ES256`) |
-| `ra_id` | RA instance identifier |
+| `ra_id` | Runtime identifier of the RA instance that will use this key |
 | `valid_from` | Start of validity period (required; must precede `expires_at`) |
 | `expires_at` | End of validity period (required) |
 
 The TL returns the `key_id`, `status`, and a `fingerprint` of the registered key. A duplicate `key_id` is rejected (409).
+
+Suppose instance `id-A` signs an activation and a replacement instance `id-B` later signs
+a renewal for the same registration. After enrolling `id-B` and its key, the TL verifies
+the renewal with that key and applies the renewal rules to the existing registration.
+It rejects a submission whose protected `raid` names `id-B` but whose body names `id-A`.
+
+## A.5 A registration's first V3 event
+
+A V2 registration has complete certificate records, but the RA cannot establish which
+domain-validation method was used at activation. Its owner rotates an Identity Certificate
+under [ANS-1 §7](../ans-1-registration.md#7-lifecycle-operations), which permits that
+operation without a new domain check. The RA signs the successful renewal in V2 with
+the complete certificate sets and omits the unrecorded method. The TL can seal it.
+
+At the next Server Certificate renewal the owner completes a DNS-01 challenge. The RA now
+has the evidence for a V3 renewal and records `ACME-DNS-01`. Once that event seals, the
+badge serves it under the same registration ID. The TL rejects a new V2 event for that
+registration, but an exact retry of the earlier V2 renewal returns its original log entry.
+
+If the DNS challenge fails, no renewal seals. The existing evidence remains subject to
+its original expiry. If the owner revokes instead, the TL can seal a V3 revocation even
+though the original validation method is unknown and a renewal is still pending.
+
+A registration accepted before adoption might still be awaiting activation. If its V2
+activation was already signed and the acknowledgement was lost, the RA retries those bytes
+on the V2 route. If no activation event was signed and the RA has all of the evidence V3
+requires, it publishes the activation in V3.

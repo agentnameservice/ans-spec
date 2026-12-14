@@ -99,12 +99,19 @@ IdentityProof { string signingInput }
 
 The wallet-visible `EIP712Domain` adds a second, human-inspectable domain separation on top of
 the `purpose` field inside `signingInput`; `chainId` binds the proof to the deployment's
-configured network (one deployment = one chain, mirroring `raId`).
+configured network.
 
 **Sealed form.** Signature recovery requires 65 bytes `[R || S || v]` with `v` ∈ {27, 28} and low
 `s` (EIP-2). ERC-1271 accepts the submitted bytes (check 4). The RA seals `encoding` as
 `proofEncoding`, the signature as `signedProof` in lowercase `0x`-hex, and the served
 `signingInput` verbatim, with `proofMethod` = `ens-account-sig`.
+
+The instance that issues a new ENS challenge signs its proof event, so a verifier can
+match the two IDs offline. If that instance is unavailable before the event is signed,
+the RA obtains a fresh proof on the same identity before sealing. The owner repeats the
+registration `POST` for a pending identity or the rotation `PUT` for a verified identity.
+The existing verified value remains in effect until the new proof seals
+([ANS-0 §5](../ans-0-identity-anchor.md#5-identity-lifecycle)).
 
 ## 3. Key source and selection
 
@@ -143,9 +150,11 @@ the badge's `keysLogId`. If the badge's event has a different `logId`, fetch tha
 from the identity audit (ANS-0 §8.2) and verify its inclusion proof.
 
 To verify a sealed proof, a verifier decodes the sealed `signingInput` and requires its
-`identifier` to equal the event's `value`, its `identityId` to equal the event's `identityId`, its
-`raId` to equal the event's `raId` when the event carries one, its `scheme` to be `ens`, and its
-`purpose` to be `ans:identity-proof:v1`. The verifier computes the digest of the `signingInput`
+`identifier` to equal the event's `value`, its `identityId` to equal the event's `identityId`,
+its `scheme` to be `ens`, and its `purpose` to be `ans:identity-proof:v1`. When the
+event carries the optional `raId`, the challenge's `raId` MUST match it.
+
+The verifier computes the digest of the `signingInput`
 string under the sealed `proofEncoding` (§2), with the chain id taken from the
 `blockchainAccountId`. If `signedProof` is 65 bytes and recovers to the sealed account, the
 proof verifies offline. Otherwise, check ERC-1271 `isValidSignature` on the sealed account over
