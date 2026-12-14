@@ -98,7 +98,7 @@ the sealed event includes `dnsRecordsProvisioned[].dnssecVerified` when the reso
 the answer. An active registration can still fail a client's DANE check.
 
 Activation requires verified DNS records and eligible domain proof under §4.2.1.
-An RA using ANS-4 then signs and submits `AGENT_REGISTERED` to the TL. It MUST wait for
+The RA then signs and submits `AGENT_REGISTERED` to the TL. It MUST wait for
 acknowledgement of the seal before committing `ACTIVE` or reporting success. If acknowledgement
 is lost, a retry of `verifyDNS` submits the original signed bytes.
 
@@ -114,7 +114,7 @@ is lost, a retry of `verifyDNS` submits the original signed bytes.
                     ┌──────────────┐         ┌───────────────────┐
                     │ PENDING_DNS  │────────▶│ EXPIRED / REVOKED │
                     └──────┬───────┘         └───────────────────┘
-                           │ DNS verified and TL seal acknowledged where applicable
+                           │ DNS verified and TL seal acknowledged
                            ▼
                     ┌──────────────┐         ┌──────────────┐
                     │    ACTIVE    │────────▶│  DEPRECATED  │
@@ -355,7 +355,7 @@ A conformant ANS-1 implementation:
 2. Enforces the domain proof, admission and DNS gates (§4) and the ANSName uniqueness and coexistence rules in [ANS-2 §2.3](ans-2-versioned-naming.md#23-coexistence).
 3. Supports identity BYOC and registrations without identity credentials, including later addition or removal (§7.2). Any private identity issuance requires a valid CSR.
 4. Never generates, holds, or accesses an agent's private key.
-5. Applies the recovery and expiry rules in §7.3 and, when using ANS-4, publishes activation, credential changes and revocation under §6.
+5. Publishes activation, credential changes and revocation under §6 and applies the recovery and expiry rules in §7.3.
 
 ## 10. Security considerations
 

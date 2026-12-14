@@ -412,8 +412,8 @@ paths:
       summary: Verify DNS records configured
       description: |
         Verifies that all required DNS records have been configured correctly.
-        When the RA uses the Transparency Log, it commits ACTIVE only after
-        the TL acknowledges the signed AGENT_REGISTERED event.
+        The RA commits ACTIVE only after the Transparency Log acknowledges
+        sealing the signed AGENT_REGISTERED event.
       operationId: verifyDnsRecords
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'

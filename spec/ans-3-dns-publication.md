@@ -207,11 +207,15 @@ rules (§6.4), and activation checks (§4).
 Both profiles include one required TXT record at `_ans-badge.{agentHost}` when the registration
 has endpoints. A versionless registration uses `v=ans-badge1; url={badgeURL}`. A versioned
 registration uses `v=ans-badge1; version=v{version}; url={badgeURL}`. The `v` field identifies
-the record format in both cases. Existing registrations retain their published locators.
+the record format in both cases.
 
-The badge URL is `{tlPublicBaseURL}/v1/agents/{agentId}`. If no public TL URL is configured,
-the RA uses the agent's first endpoint URL. Verifiers still apply the trusted log checks in
-[ANS-6 §4.2](ans-6-agent-authentication.md#42-the-_ans-badge-record-and-trusted-tl-domains).
+The `url` field MUST point to the registration's badge on the Transparency Log. New
+registrations use `{tlPublicBaseURL}/v1/agents/{agentId}`. Existing registrations can
+keep an earlier URL format if it points to the same badge. Verifiers apply the trusted
+log checks in [ANS-6 §4.2](ans-6-agent-authentication.md#42-the-_ans-badge-record-and-trusted-tl-domains).
+
+The owner publishes the record before activation. The RA checks the TXT value during
+DNS verification (§4). The TL can serve the badge only after it seals `AGENT_REGISTERED`.
 
 ### 6.4 Composition: ordering, dedup, and the required-flag transition
 

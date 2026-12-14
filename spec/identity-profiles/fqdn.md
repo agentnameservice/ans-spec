@@ -26,7 +26,7 @@ Each submitted or issued certificate must cover the registered FQDN in a DNS SAN
 
 ## 4. Seal tier
 
-When the RA uses ANS-4, it reports `ACTIVE` after the TL acknowledges the signed
+The RA reports `ACTIVE` only after the TL acknowledges sealing the signed
 `AGENT_REGISTERED` event ([ANS-1 §4.3](../ans-1-registration.md#43-step-3--verify-dns-activation)).
 Later credential changes publish the resulting certificate sets on the same agent stream
 ([ANS-1 §6.3](../ans-1-registration.md#63-agent_renewed)). Verified Identities linked to

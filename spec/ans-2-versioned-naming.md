@@ -79,9 +79,7 @@ If a request expires, fails or is cancelled, the RA may release the name once it
 established that `AGENT_REGISTERED` never sealed and cannot still seal. While the outcome
 is unknown, the name MUST remain reserved. If `AGENT_REGISTERED` sealed, even for a
 request the RA cancelled, the name becomes available only after the TL seals
-`AGENT_REVOKED` for that registration. For a registration activated without a TL under
-[ANS-4 §1](ans-4-transparency.md#1-scope), the RA may release the versionless name after
-it revokes the registration.
+`AGENT_REVOKED` for that registration.
 
 A new registration under a released name gets its own ID and passes the usual domain checks.
 It does not inherit the earlier registration's signed history, certificates or linked
