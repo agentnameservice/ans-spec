@@ -47,12 +47,6 @@ TL event payloads below follow the **V2 TL response format**: certificates are c
         "name": "_ans-badge.support.example.com",
         "type": "TXT",
         "data": "v=ans-badge1; version=v1.5.0; url=https://transparency.ra.ansregistry.com/v1/agents/550e8400-e29b-41d4-a716-446655440000"
-      },
-      {
-        "name": "_443._tcp.support.example.com",
-        "type": "TLSA",
-        "data": "3 0 1 d2b71bc02f119a61611b77eadc44c23670917ac4f435fe4e1095d4e5209087ea",
-        "dnssecVerified": true
       }
     ],
     "domainValidation": "ACME-DNS-01",
@@ -69,10 +63,9 @@ TL event payloads below follow the **V2 TL response format**: certificates are c
 
 The `version=` field in TXT record data carries the `v`-prefixed form (`v1.5.0`), matching the ANSName's
 version segment and ANS-3's record syntax. `agent.version` in the event payload and the registration
-request's `version` field carry the bare semver (`1.5.0`). `dnssecVerified` appears on a provisioned TLSA, SVCB, or
-HTTPS record when the verifying resolver returned the DNSSEC Authenticated-Data bit for that record's query;
-it is absent otherwise, and TXT records never carry it. `metadataHashes` carries the AHP-declared per-endpoint metadata digests keyed by protocol token,
-present only for endpoints that submitted a `metaDataHash`.
+request's `version` field carry the bare semver (`1.5.0`). The TXT records in this example omit
+`dnssecVerified`. The `metadataHashes` map contains a digest for each protocol whose endpoint
+supplied a `metaDataHash`.
 
 ## A.2 Registration request — V1 RA format
 

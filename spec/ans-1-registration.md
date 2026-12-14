@@ -93,7 +93,11 @@ Conformant implementations MUST gate identity-certificate issuance on the presen
 
 ### 4.3 Step 3 — verify-dns (activation)
 
-After publishing the production records, the AHP calls `verifyDNS(agentId)`. The RA queries the records live; a DNSSEC-authenticated mismatch blocks activation. TLSA, SVCB, and HTTPS lookups carry the resolver's DNSSEC Authenticated-Data result into the sealed event as `dnsRecordsProvisioned[].dnssecVerified`; TXT lookups do not carry the flag.
+After publishing the ANS records, the AHP calls `verifyDNS(agentId)`. The RA checks live DNS
+against the records it announced under [ANS-3 §4](ans-3-dns-publication.md#4-activation-validations).
+A DNSSEC-authenticated mismatch in those records blocks activation. For SVCB and HTTPS records,
+the sealed event includes `dnsRecordsProvisioned[].dnssecVerified` when the resolver authenticated
+the answer. An active registration can still fail a client's DANE check.
 
 Once the records verify, an RA using ANS-4 persists the signed `AGENT_REGISTERED` event and
 submits it to the TL. The RA MUST wait for the TL to acknowledge the seal before
@@ -160,6 +164,10 @@ The TL wire envelopes carry an optional `providerId` field on agent events, but 
 ## 6. Event set
 
 The RA emits the following events to the ANS-4 Transparency Log. Each event carries the RA instance ID (`raId`) and the RA's producer signature, and is sealed by the TL before becoming visible to consumers.
+
+TL readers MUST NOT require a TLSA entry in `dnsRecordsProvisioned[]`. Deployments upgrade
+readers that require TLSA before the RA starts omitting it from new agent events. Existing
+registrations need no replacement event solely to remove TLSA.
 
 ### 6.1 `AGENT_REGISTERED`
 
@@ -245,7 +253,7 @@ never stored on the registration; the list response carries no identities field.
 | **Version bump** | Code or config change | A full new registration: new `version`, same `agentHost`, display name, endpoints, and exactly one of server CSR / BYOC (an Identity CSR MAY be included) | The new registration runs the full sequence — fresh domain-control proof, certificate issuance, DNS verification | `AGENT_REGISTERED` (for the new registration) | New per-version records published by the AHP; the prior version's records are untouched |
 | **Renewal (Server Certificate)** | Certificate approaching expiration | A renewal submission (CSR or BYOC) on the renewal routes | Validates domain control (DNS-01 TXT or HTTP-01) and issues the CSR certificate or accepts the BYOC certificate | `AGENT_RENEWED` (§6.3) | None |
 | **Identity-certificate rotation** | Key roll on an identity-bearing registration | A fresh `identityCsrPEM` | Issues a new Identity Certificate at the private CA. Additive: the prior certificate remains valid until it expires. No fresh domain-control proof. `ACTIVE` registrations only; a registration created without an Identity CSR is refused (`IDENTITY_CSR_NOT_PERMITTED`, 409) | `AGENT_RENEWED` (§6.3) | None |
-| **Revocation** | Agent shutdown or version retirement | `reason` (RFC 5280 reason name token) | Revokes Identity Certificates at the issuing private CA (Server Certificates are not revoked at their issuer) and transitions the registration | `AGENT_REVOKED` | The revocation response lists `dnsRecordsToRemove`; the AHP removes them |
+| **Revocation** | Agent shutdown or version retirement | `reason` (RFC 5280 reason name token) | Revokes Identity Certificates at the issuing private CA (Server Certificates are not revoked at their issuer) and transitions the registration | `AGENT_REVOKED` | The AHP applies `dnsRecordsToRemove` under the [ANS-3 cleanup rules](ans-3-dns-publication.md#3-record-set-and-child-label-structure) |
 
 One exception to the renewal re-proof: a CSR renewal whose provider order arrives with no challenges (ACME
 authorization reuse inside the provider's validity window) finalizes directly — the re-proof is the

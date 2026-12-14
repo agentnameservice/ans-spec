@@ -24,8 +24,7 @@ ANS-3 defines:
 
 - The `ProfileEmitter` / `ProfileRegistry` code-interface contract: given a `Registration` and the
   registry of wired profiles, return the records the operator must publish (§2).
-- The record set and child-label structure, including the **family trust records** (`_ans-badge`
-  TXT and the server-cert TLSA) every ANS-family profile shares (§3, §6.3).
+- The discovery records and the badge TXT record shared by both profiles (§3, §6.3).
 - The activation validations the RA runs against the announced records before a registration
   transitions from `PENDING_DNS` to `ACTIVE` (§4).
 - The discovery-profile registry, the profile template, and the composition rules — set semantics,
@@ -35,17 +34,12 @@ ANS-3 defines:
 Every record is generated for the agent's `agentHost` — the FQDN primary anchor every registration
 carries ([ANS-1](ans-1-registration.md)) — and the child labels under it.
 
-ANS-3 specifies **DNS record generation and publication orchestration**. DANE verification (the
-verifier-side procedure of validating TLSA records and matching Server Certificates) spans ANS-3 and
-ANS-5. ANS-3 defines the DNS record formats and emission rules; ANS-5 specifies the verifier worker
-procedure that consults those records during verification.
-
 ANS-3 does **not** specify:
 
 - The per-profile wire syntax of the `_ans` TXT records, the HTTPS RR, or the SVCB SvcParams. Those
   live in the [discovery-profile documents](discovery-profiles/).
 - How the Server Certificate or Identity Certificate is issued. ANS-1 and ANS-2 cover those.
-- The verifier-side DANE verification procedure. That is in ANS-5.
+- Connection-time DANE verification ([ANS-6 §5.3](ans-6-agent-authentication.md#53-danetlsa-optional-both-tiers)).
 
 ## 2. The `ProfileEmitter` and `ProfileRegistry` interface
 
@@ -85,11 +79,22 @@ continue to follow the A, AAAA, or CNAME.
 | Discovery (SVCB) | `{agentHost}` | SVCB | `ANS_DNSAID` (default) | One per endpoint: DNS-AID SvcParams ([ans-dnsaid](discovery-profiles/ans-dnsaid.md)) | Yes (No in the `ANS_TXT` union, §6.4) |
 | Connection hint (HTTPS RR) | `{agentHost}` | HTTPS | `ANS_TXT` | `1 . alpn=h2` service binding | No (CNAME at apex precludes it) |
 | Badge | `_ans-badge.{agentHost}` | TXT | family (every profile) | TL badge URL for verification (§6.3) | Yes |
-| Server DANE | `_{port}._tcp.{agentHost}` | TLSA | family (every profile) | Server Certificate fingerprint (`3 0 1`, selector 0); one per distinct TLS endpoint port (§6.3) | No (verify-side enforces a match when DNSSEC-validated) |
 
-When the last ACTIVE version for an `agentHost` is revoked, the AHP removes all ANS records it
-provisioned for that FQDN. The RA's revocation response lists the records to delete (see
-[ANS-1 §6.2](ans-1-registration.md#62-agent_revoked) for the revoke event payload).
+**Optional DANE.** Operators with DNSSEC-signed zones are encouraged to publish TLSA records
+so clients can verify the Server Certificate at connection time
+([ANS-6 §5.3](ans-6-agent-authentication.md#53-danetlsa-optional-both-tiers)).
+The RA does not calculate or suggest TLSA values. It MUST NOT check TLSA records during
+registration, activation, or renewal, or include them in new attestations.
+
+An RA-supplied `3 0 1` record pins the whole certificate. Operators who published one need
+a replacement even on same-key renewal. Publish the replacement alongside the old record and
+let cached answers containing only the old record expire before serving the new certificate.
+A `3 1 1` record pins the public key and survives same-key renewal.
+Operators retiring DANE can remove their records once callers no longer require them.
+
+When the last ACTIVE version for an `agentHost` is revoked, the AHP removes the ANS records
+listed in the RA's revocation response. The RA MUST omit TLSA from this list. If an older RA
+lists a TLSA record, the AHP MUST leave it in DNS during ANS cleanup.
 
 ### 3.1 Discoverer fallback chain
 
@@ -120,14 +125,12 @@ into `dnsRecordsProvisioned[]` for this registration.
 | --- | --- | --- | --- |
 | Discovery (the `_ans.{agentHost}` TXT for `ANS_TXT`, the `{agentHost}` SVCB for `ANS_DNSAID`, per §6) | RA performs a DNS lookup for each announced discovery record at its label | Each required discovery record resolves to the announced content | Registration stays in `PENDING_DNS`; the RA retries on schedule and the registrant reconciles by publishing the announced record |
 | Badge TXT | RA performs a DNS lookup for `_ans-badge.{agentHost}` | Record resolves to the announced URL | The badge is emitted `Required` (§6.3); a missing badge keeps the registration in `PENDING_DNS` until reconciled |
-| Server DANE TLSA (DNSSEC-signed zones only) | RA performs a DNS lookup for each `_{port}._tcp.{agentHost}` TLSA and validates the DNSSEC chain | No DNSSEC-validated TLSA record contradicts the expected fingerprint (presence is not required; authenticated absence passes) | The TLSA is emitted `Required=false`; in a signed zone a DNSSEC-validated TLSA that does **not** match the expected fingerprint is an attack signal and blocks activation. The check is skipped in unsigned zones; the registration activates without it |
 
-**DNSSEC result.** TLSA, SVCB, and HTTPS lookups carry the resolver's DNSSEC Authenticated-Data
+**DNSSEC result.** SVCB and HTTPS lookups carry the resolver's DNSSEC Authenticated-Data
 result into the sealed event as `dnsRecordsProvisioned[].dnssecVerified` — `true` when the
 record's query returned the AD bit, absent otherwise; TXT lookups never carry the flag
-([ANS-1 §6.1](ans-1-registration.md#61-agent_registered)). A DNSSEC-validated record that
-contradicts the announced content is an attack signal and blocks activation (per the TLSA row
-above).
+([ANS-1 §6.1](ans-1-registration.md#61-agent_registered)). A DNSSEC-authenticated answer that
+contradicts an announced ANS record blocks activation.
 
 ## 5. DNS management roles
 
@@ -138,7 +141,7 @@ above).
 | **DNS provider** | Hosts authorization endpoint, processes AHP's API requests to provision ANS records | Processes AHP's modification requests | Processes deletion requests from the AHP |
 
 A CNAME at the agent's FQDN blocks apex-level HTTPS and SVCB records (RFC 1034 §3.6.2) but does not
-affect child-label records (`_ans`, `_ans-badge`, `_{port}._tcp`). It therefore blocks the `ANS_TXT`
+affect child-label records (`_ans`, `_ans-badge`). It therefore blocks the `ANS_TXT`
 HTTPS RR and the `ANS_DNSAID` SVCB row, which both sit at the apex. When the RA detects a CNAME it
 skips the apex record; CNAME flattening by the DNS provider avoids this restriction entirely.
 
@@ -186,30 +189,16 @@ Every discovery-profile document specifies, in this order:
 9. Status and requirement.
 10. Object schemas — worked record examples.
 
-A profile only ever varies the **discovery records** layered on the shared family trust records
-(§6.3). All profiles share the one composition walker (§6.4) and the one validation flow (§4).
+Profiles define their own discovery records. They share the badge record (§6.3), composition
+rules (§6.4), and activation checks (§4).
 
 ### 6.3 Family trust records
 
-Both ANS-family profiles emit two shared trust records, deduped to a single instance at the
-composition walker (§6.4). They are emitted by whichever profile(s) the registration selects, so a
-profile registered alone still produces them:
-
-- **Badge** — `_ans-badge.{agentHost}` TXT, value `v=ans-badge1; version=v{version}; url={badgeURL}`,
-  where `{version}` is the registration's semver (the value carries the `v` prefix, matching the ANSName's version segment) and `{badgeURL}` is the
-  Transparency Log badge endpoint for the agent (`{tlPublicBaseURL}/v1/agents/{agentId}`), falling
-  back to the agent's first endpoint URL when no public TL URL is configured. Emitted only when the
-  registration has at least one endpoint. **`Required=true`**: a badge-verifying client will not
-  trust an agent whose discovery records publish without a paired badge.
-- **Server DANE TLSA** — `_{port}._tcp.{agentHost}` TLSA, value `3 0 1 {fingerprint}` (DANE-EE,
-  full-certificate selector 0, SHA-256 — the fingerprint is SHA-256 over the full DER Server
-  Certificate, matching the badge fingerprint in the TL). One record per **distinct TLS endpoint
-  port** (ports sorted ascending; plaintext `http` endpoints skipped; an empty port set falls back
-  to `443`), so a DANE client connecting to a non-443 endpoint finds a record at `_{its-port}._tcp`.
-  Emitted only when the registration has a server certificate. **`Required=false`**: a TLSA is only
-  meaningful in a DNSSEC-signed zone, a runtime property the record set cannot know; the verify layer
-  enforces the stricter rule that a DNSSEC-validated TLSA MUST match the expected fingerprint
-  (§4).
+Both profiles include one required TXT record at `_ans-badge.{agentHost}` when the registration
+has at least one endpoint. Its value is `v=ans-badge1; version=v{version}; url={badgeURL}`.
+The version has the same `v` prefix as the ANSName. The badge URL is the agent's Transparency Log
+endpoint (`{tlPublicBaseURL}/v1/agents/{agentId}`), or the agent's first endpoint URL if no
+public TL URL is configured.
 
 ### 6.4 Composition: ordering, dedup, and the required-flag transition
 
@@ -223,13 +212,10 @@ The RA composes `dnsRecordsProvisioned[]` by walking the registry:
 2. **Walk in wiring order.** Iterate the registry's `IDs()` (the bundled wiring is
    `[ANS_TXT, ANS_DNSAID]`, so emission proceeds TXT-first, then SVCB) and collect each resolved
    profile's full record list. Request order on `discoveryProfiles` has no effect.
-3. **Dedup by `(name, type, value)`.** The family trust records (`_ans-badge`, the Server TLSA)
-   that overlap across sibling profiles emit once; first-seen wins. The dedup key omits `Required`,
-   so sibling profiles MUST agree on the flag for a shared record (both do — badge `true`, TLSA
-   `false`).
-4. **Group discovery-then-trust.** Discovery records first (in walker order), then the trust records
-   (badge, TLSA). The canonical wire order for the union case is `[TXT×N, HTTPS, SVCB×N, badge,
-   TLSA]`; this pins the TL `dnsRecordsProvisioned[]` canonical bytes.
+3. **Remove duplicates.** Keep the first record for each `(name, type, value)` tuple. Profiles
+   that share a record MUST agree on its `Required` flag.
+4. **Place discovery records before the badge.** When both profiles are selected, the order
+   in `dnsRecordsProvisioned[]` is `[_ans TXT×N, HTTPS, SVCB×N, badge]`.
 5. **Required-flag transition.** SVCB rows arrive from the `ANS_DNSAID` adapter with
    `Required=true`. When `ANS_TXT` is also in the resolved set, every SVCB row is flipped to
    `Required=false`: in the transition union the `_ans` TXT family carries the operator's
@@ -265,16 +251,8 @@ any deployment exposed to external verifiers.
 
 ### 8.1 RA-DNS privilege separation
 
-The RA's DNS permissions MUST exclude TLSA write access. A compromised RA that could write the
-`_{port}._tcp.{agentHost}` (Server DANE) TLSA record plus issue a fraudulent Server Certificate
-could compromise DANE's defense-in-depth in a single action. The RA generates the expected Server
-TLSA *content* from the issued Server Certificate; the AHP publishes it to DNS. The split keeps the
-DANE record under AHP authority while the certificate-issuance authority stays with the RA, and
-preserves DANE as an independent verification channel.
-
-A compromise of either party alone is detectable through a mismatch in the verification record
-(mismatched fingerprints, DNSSEC signature failures, or divergent TL evidence). Compromise of both
-parties simultaneously requires detection by external scoring services and is out of scope for ANS.
+The RA's DNS permissions MUST exclude TLSA write access. Otherwise a compromised RA could issue
+a fraudulent Server Certificate and publish a matching TLSA record.
 
 ### 8.2 Public discoverability of DNS records
 
@@ -322,9 +300,8 @@ A conformant ANS-3 implementation:
    default.
 3. Runs the activation validations (§4) before transitioning a registration from `PENDING_DNS` to
    `ACTIVE`.
-4. Emits the family trust records (§6.3): the `_ans-badge` TXT (`Required`) and one Server DANE TLSA
-   per distinct TLS endpoint port (`Required=false`), deduped to a single instance across sibling
-   profiles.
+4. Includes the required `_ans-badge` TXT record once across the selected profiles when the
+   registration has endpoints (§6.3).
 5. For `ANS_DNSAID`, emits one SVCB row per endpoint at the FQDN with the DNS-AID SvcParams in the
    RFC 9460 §14.3.1 Private Use `keyNNNNN` presentation form, never the named DNS-AID forms.
 6. Validates `discoveryProfiles` (`INVALID_DISCOVERY_PROFILE` on an unknown element) and asserts
@@ -336,8 +313,7 @@ A conformant ANS-3 implementation:
 
 **Optional surface.** Discovery-profile choice (`ANS_TXT`, `ANS_DNSAID`, or the union); DNS
 verification mode (lookup vs noop-bypass, with noop-bypass non-conformant for external-facing
-deployments); the TLSA-write duty split (per §8.1, the RA generates TLSA content but MUST NOT write
-it; the AHP publishes it). A conforming verifier MUST NOT downgrade integrity scoring solely because
+deployments). A conforming verifier MUST NOT downgrade integrity scoring solely because
 an operator chose `ANS_TXT` over `ANS_DNSAID` (or vice versa).
 
 ## References
@@ -366,7 +342,7 @@ annotated.
 ; Registration: versioned (v2.1.0); discoveryProfiles: ["ANS_DNSAID", "ANS_TXT"]
 ;
 ; Record ownership legend:
-;   [RA-content]: RA generates the expected content; AHP publishes the record (discovery, badge, Server DANE)
+;   [RA-content]: RA generates the expected content; AHP publishes the record (discovery, badge)
 ;   [AHP]: AHP both generates content and publishes the record (A/AAAA)
 
 ; A/AAAA records (AHP)
@@ -387,21 +363,16 @@ ai-agent.acmecorp.com.        3600 IN SVCB     1 . alpn=mcp port=8443 key65402=m
 
 ; Badge TXT [RA-content] — family record; one per registration; points at the TL badge endpoint
 _ans-badge.ai-agent.acmecorp.com. 3600 IN TXT  "v=ans-badge1; version=v2.1.0; url=https://transparency-log.example.com/v1/agents/550e8400-e29b-41d4-a716-446655440000"
-
-; Server DANE TLSA [RA-content] — family record; one per distinct TLS port (443 and 8443); 3 0 1 over the full Server Certificate
-_443._tcp.ai-agent.acmecorp.com.  3600 IN TLSA 3 0 1 a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2
-_8443._tcp.ai-agent.acmecorp.com. 3600 IN TLSA 3 0 1 a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2
 ```
 
 **Record ownership summary:**
 
-- RA generates expected content for: `ANS_TXT` `_ans` TXT, `ANS_TXT` HTTPS RR, `ANS_DNSAID` SVCB, `_ans-badge` TXT, Server DANE TLSA.
+- The RA supplies the discovery records and the badge TXT record.
 - AHP publishes all DNS records (using RA-generated content where applicable) and additionally generates content for: A/AAAA. The RA has no DNS write access.
 - Both may set: TTL, record management cadence (update/delete).
 
 **Union and version notes:**
 
 - With `["ANS_DNSAID", "ANS_TXT"]`, both families' discovery records coexist; the `_ans` TXT rows carry the required signal and the SVCB rows are `Required=false` (§6.4).
-- The composed canonical order sealed into `dnsRecordsProvisioned[]` is `[_ans TXT×N, HTTPS, SVCB×N, badge, TLSA×ports]`.
-- Server DANE TLSA is per distinct TLS port; both 443 and 8443 carry the same full-certificate fingerprint (the cert is FQDN-scoped, not per-port).
+- The composed canonical order sealed into `dnsRecordsProvisioned[]` is `[_ans TXT×N, HTTPS, SVCB×N, badge]`.
 - When v2.1.0 is revoked, the RA's revocation response lists the v2.1.0 `_ans`, SVCB, and `_ans-badge` records to delete.
