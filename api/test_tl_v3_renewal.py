@@ -46,6 +46,14 @@ class V3RenewalTest(unittest.TestCase):
     def test_success_carries_forward_existing_identity(self):
         EVENT.validate(self.event)
 
+    def test_v3_renewal_omits_operator_managed_tlsa(self):
+        self.event["attestations"]["dnsRecordsProvisioned"] = [{
+            "name": "_443._tcp.agent.example.com",
+            "type": "TLSA",
+            "data": "3 0 1 " + "b" * 64,
+        }]
+        self.assertFalse(EVENT.is_valid(self.event))
+
     def test_new_renewal_requires_explicit_success(self):
         self.event["attestations"]["identityCerts"] = []
         EVENT.validate(self.event)

@@ -141,10 +141,12 @@ evidence need not identify the other registrations or their owners.
 For a caller using mTLS, the TLS handshake proves possession of the private key and the peer validates the
 certificate under its own TLS trust and purpose policy. The peer then verifies the caller's claimed
 registration and the presented leaf fingerprint against current ANS evidence as specified in
-[ANS-6](ans-6-agent-authentication.md) . Neither DNS SAN coverage nor a successful TLS handshake selects a
+[ANS-6](ans-6-agent-authentication.md). Neither DNS SAN coverage nor a successful TLS handshake selects a
 registration.
 
 A registration without an Identity Certificate can serve an ANS-authenticated endpoint using its Server Certificate. To authenticate as a caller under either ANS-6 method it first needs an authorized Identity Certificate. The same qualifying leaf can be registered separately for both roles.
+
+Callers can also use DANE at the connection port ([ANS-6 §5.3](ans-6-agent-authentication.md#53-danetlsa-optional-both-tiers)).
 
 ## 5. Conformance
 

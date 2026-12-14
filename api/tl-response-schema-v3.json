@@ -62,7 +62,7 @@
       "required": ["name", "type", "data"],
       "properties": {
         "name": {"type": "string"},
-        "type": {"type": "string", "enum": ["TXT", "HTTPS", "SVCB", "TLSA"]},
+        "type": {"type": "string", "enum": ["TXT", "HTTPS", "SVCB"]},
         "data": {"type": "string"},
         "dnssecVerified": {"type": "boolean"}
       }

@@ -116,9 +116,11 @@ A retirement-only renewal may omit `domainValidation` when the original method w
 recorded. Before sealing it, the TL MUST compare it with the preceding eligible certificate
 snapshot for the same registration. At least one binding must be removed. Every remaining
 leaf must already be authorized in the same role and retain its recorded certificate facts.
-The registration's other attestations must be preserved, and the new `expiresAt` must follow
-[ANS-1 §7.3](ans-1-registration.md#73-expiry). If the published history cannot establish
-those conditions, or already records a validation method, the TL MUST reject the omission.
+The new snapshot omits any TLSA records from the earlier evidence, as required by
+[ANS-3 §3](ans-3-dns-publication.md#3-record-set-and-child-label-structure). It must preserve
+all other attestations and calculate `expiresAt` under [ANS-1 §7.3](ans-1-registration.md#73-expiry).
+If the published history cannot establish those conditions or already records a validation
+method, the TL MUST reject the omission.
 An addition or replacement requires a recorded method even when the number of leaves falls.
 
 After adopting V3, an RA MUST use it for newly constructed agent events, including events for

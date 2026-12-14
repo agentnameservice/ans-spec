@@ -58,12 +58,6 @@ It can serve HTTPS and sign Method B proofs. The owner did not request TLS clien
         "name": "_ans-badge.support.example.com",
         "type": "TXT",
         "data": "v=ans-badge1; url=https://transparency.ra.ansregistry.com/v1/agents/550e8400-e29b-41d4-a716-446655440000"
-      },
-      {
-        "name": "_443._tcp.support.example.com",
-        "type": "TLSA",
-        "data": "3 0 1 d2b71bc02f119a61611b77eadc44c23670917ac4f435fe4e1095d4e5209087ea",
-        "dnssecVerified": true
       }
     ],
     "domainValidation": "ACME-DNS-01",
@@ -83,10 +77,9 @@ If it had instead been created with `version: "1.5.0"`, its name would be
 `ans://v1.5.0.support.example.com`, its V3 `agent.version` would be `"1.5.0"` and both
 TXT records would include `version=v1.5.0`.
 
-`dnssecVerified` appears on a provisioned TLSA, SVCB, or
-HTTPS record when the verifying resolver returned the DNSSEC Authenticated-Data bit for that record's query;
-it is absent otherwise, and TXT records never carry it. `metadataHashes` carries the AHP-declared per-endpoint metadata digests keyed by protocol token,
-present only for endpoints that submitted a `metaDataHash`.
+The HTTPS record carries `dnssecVerified: true` because the resolver authenticated its
+answer. TXT records omit that field. The `metadataHashes` map contains a digest for
+each protocol whose endpoint supplied a `metaDataHash`.
 
 ## A.2 Registration with an imported Identity Certificate
 
@@ -234,17 +227,18 @@ After December 31 at 12:00 UTC, the owner may still retire the server binding wi
 ## A.7 Certificate retirement with no recorded domain-validation method
 
 A versioned registration's last eligible snapshot lists one server leaf and one identity leaf.
-Both are still valid. Its historical record has no domain-validation method. The following
-cases each start from that same snapshot. The RA submits a complete V3 renewal with
-`renewalStatus: SUCCESS` and omits `domainValidation`.
+Both are still valid. The snapshot includes a TLSA entry and has no recorded domain-validation
+method. Each case starts from that snapshot. The RA submits a V3 renewal with
+`renewalStatus: SUCCESS`, omits `domainValidation` and leaves the historical TLSA entry out
+of `dnsRecordsProvisioned`.
 
 | Submitted change | Expected result at the TL |
 | --- | --- |
 | Remove the identity leaf and retain the server leaf | Seal. Fresh tokens authorize the server and list no caller certificate. |
 | Remove the server leaf and retain the identity leaf | Seal with `expiresAt` equal to the event timestamp. The registration is immediately `EXPIRED` and the token endpoint returns HTTP 410. |
-| Keep both leaves unchanged | Reject. Nothing was retired. |
+| Keep both leaves unchanged | Reject. Omitting the TLSA entry retires no certificate binding. |
 | Add a leaf, replace a leaf, or move a leaf into a role that did not authorize it | Reject. Each change grants a new binding. |
-| Remove a leaf and change a retained leaf's expiry or the registered metadata | Reject. Retirement preserves the other recorded facts. |
+| Remove a leaf and change a retained leaf's expiry, an ANS DNS record or the registered metadata | Reject. Retirement preserves the other recorded facts. |
 
 The TL needs the preceding eligible evidence to determine which bindings were removed. If it
 cannot establish that prior state, it rejects the omission. If the prior evidence records a

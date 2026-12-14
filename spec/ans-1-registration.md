@@ -89,7 +89,11 @@ Proof expiry alone has no effect on discovery, published status, or authenticati
 
 ### 4.3 Step 3 — verify-dns (activation)
 
-After publishing the production records, the AHP calls `verifyDNS(agentId)`. The RA queries the records live; a DNSSEC-authenticated mismatch blocks activation. TLSA, SVCB, and HTTPS lookups carry the resolver's DNSSEC Authenticated-Data result into the sealed event as `dnsRecordsProvisioned[].dnssecVerified`; TXT lookups do not carry the flag.
+After publishing the ANS records, the AHP calls `verifyDNS(agentId)`. The RA checks live DNS
+against the records it announced under [ANS-3 §4](ans-3-dns-publication.md#4-activation-validations).
+A DNSSEC-authenticated mismatch in those records blocks activation. For SVCB and HTTPS records,
+the sealed event includes `dnsRecordsProvisioned[].dnssecVerified` when the resolver authenticated
+the answer. An active registration can still fail a client's DANE check.
 
 Once the DNS records verify and the owner's domain proof qualifies under §4.2.1, the RA
 signs and submits `AGENT_REGISTERED` to the TL. It MUST wait for acknowledgement of the seal
@@ -153,6 +157,11 @@ The TL wire envelopes carry an optional `providerId` field on agent events, but 
 
 The RA emits the following events to the ANS-4 Transparency Log. Each event carries the RA instance ID (`raId`) and the RA's producer signature, and is sealed by the TL before becoming visible to consumers.
 
+New agent events omit TLSA from `dnsRecordsProvisioned`, even when an earlier signed event
+listed it. TL readers MUST NOT require a TLSA entry. Deployments upgrade readers that require
+TLSA before the RA starts omitting it. Existing registrations need no replacement event solely
+to remove TLSA.
+
 ### 6.1 `AGENT_REGISTERED`
 
 During `verifyDNS`, the RA submits the registration ID (`ansId`), assigned ANSName and
@@ -191,10 +200,11 @@ completion and the signed event for delivery together. The RA may report success
 the event is sealed. Verifiers see the new certificate set once the TL seals it.
 
 The event carries the complete resulting `serverCerts` and `identityCerts` arrays, even
-when one is empty. Include any changes already committed to the other role, preserve
-current DNS and metadata attestations, and calculate `expiresAt` under §7.3. Each
-remaining binding keeps its recorded certificate facts. The event timestamp alone cannot
-establish when the RA last verified domain control.
+when one is empty. Include any changes already committed to the other role and calculate
+`expiresAt` under §7.3. Preserve the DNS and metadata attestations, omitting any historical
+TLSA entries from `dnsRecordsProvisioned`. Each remaining binding keeps its recorded
+certificate facts. The event timestamp alone cannot establish when the RA last verified
+domain control.
 
 Preserve the recorded `domainValidation` method. If the method was never recorded
 for an existing registration, a V3 renewal MAY omit it only when the change removes
@@ -235,8 +245,9 @@ never stored on the registration; the list response carries no identities field.
 
 The authenticated owner can manage each certificate role separately. Certificate changes preserve the registration's identity and history. Registering under another ANSName creates an independent registration (§7.1).
 
-Revoking an activated registration produces `AGENT_REVOKED` and is terminal. The owner follows the
-returned DNS removal instructions. Registration revocation does not revoke imported certificates at their
+Revoking an activated registration produces `AGENT_REVOKED` and is terminal. The owner applies
+`dnsRecordsToRemove` under the [ANS-3 cleanup rules](ans-3-dns-publication.md#3-record-set-and-child-label-structure).
+Registration revocation does not revoke imported certificates at their
 issuers or withdraw a binding on another registration. The RA's private issuer may separately revoke its
 own certificates under its issuer policy, taking other authorized uses of a shared leaf into account.
 
@@ -251,7 +262,7 @@ If the owner chooses a separate registration on the same host, the RA applies th
 [ANS-2 coexistence rules](ans-2-versioned-naming.md#23-coexistence). To retire a registration
 that another replaces, the owner revokes the old registration with reason `SUPERSEDED`. The
 TL records `AGENT_REVOKED` and the old registration's status becomes `REVOKED`, a terminal
-state. Before removing a listed DNS value, the owner checks whether another registration
+state. Before removing a listed ANS record value, the owner checks whether another registration
 uses it or has been asked to publish it for activation ([ANS-3 §3](ans-3-dns-publication.md#3-record-set-and-child-label-structure)).
 A verifier holding an earlier status token can continue to accept it within the [ANS-6 freshness limits](ans-6-agent-authentication.md#111-revocation-latency).
 
