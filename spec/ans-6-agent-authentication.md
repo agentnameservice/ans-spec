@@ -936,8 +936,9 @@ A host can publish a badge locator for `ans://agent.example.com` alongside one f
 `ans://v1.0.0.agent.example.com`. A request for the first name selects the record with no
 `version` field. A request for the second selects `version=v1.0.0`. A verifier with an
 expected registration ID can select the locator for that ID directly. In either case the
-verified evidence MUST identify the intended registration. When the verifier knows its issuing
-RA, the signed `raId` must also match. A live sibling cannot stand in for
+verified evidence MUST identify the intended registration. The trusted log and registration ID
+identify the same registration across RA restarts. The `raId` in a badge can change when
+another instance signs an event. A live sibling cannot stand in for
 a missing, expired or revoked one. When several registrations are `ACTIVE`, ANS gives none
 precedence. A caller that needs a preferred registration chooses it under its own policy.
 

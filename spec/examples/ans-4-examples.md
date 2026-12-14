@@ -120,8 +120,34 @@ The TL producer-key admin API (`POST /internal/v1/producer-keys`, admin-gated) u
 | `key_id` | Unique key identifier, chosen by the operator |
 | `public_key_pem` | PEM-wrapped SPKI public key |
 | `algorithm` | Signing algorithm (`ES256`) |
-| `ra_id` | RA instance identifier |
+| `ra_id` | Runtime identifier of the RA instance that will use this key |
 | `valid_from` | Start of validity period (required; must precede `expires_at`) |
 | `expires_at` | End of validity period (required) |
 
 The TL returns the `key_id`, `status`, and a `fingerprint` of the registered key. A duplicate `key_id` is rejected (409).
+
+Suppose instance `id-A` signs an activation and a replacement instance `id-B` later signs
+a renewal for the same registration. After enrolling `id-B` and its key, the TL verifies
+the renewal with that key and applies the renewal rules to the existing registration.
+It rejects a submission whose protected `raid` names `id-B` but whose body names `id-A`.
+
+## A.5 A registration's first V3 event
+
+A V2 registration has complete certificate records and no recorded domain-validation
+method. The owner wants to add an imported Identity Certificate. The RA has no eligible
+domain proof and returns `409 DOMAIN_VALIDATION_REQUIRED`. The owner completes a DNS-01
+challenge and retries the addition. The RA records `ACME-DNS-01` and signs a V3 renewal
+with the imported leaf and the complete resulting certificate sets. Once the event seals,
+the badge serves it under the same registration ID. The TL rejects new V2 events for that
+registration. An exact retry of a sealed V2 event still returns its original log entry.
+
+If the challenge fails, the addition does not change the V2 evidence or its expiry. The
+owner can still retire a binding without a new challenge when the log can verify the
+removal against the prior snapshot ([ANS-1 A.7](ans-1-examples.md#a7-certificate-retirement-with-no-recorded-domain-validation-method)).
+The retirement then becomes the first V3 event. Revoking the entire registration can also
+go directly to V3, even when a renewal is pending.
+
+A registration accepted before adoption might still be awaiting activation. If its V2
+activation was already signed and the acknowledgement was lost, the RA retries those bytes
+on the V2 route. If no activation event was signed and the RA has all of the evidence V3
+requires, it publishes the activation in V3.

@@ -261,8 +261,8 @@ Identifier that resolves to a document containing public verification keys) are 
 the operator proves control of a key the identifier publishes
 ([ANS-0 §3](spec/ans-0-identity-anchor.md#3-the-proof-of-control-gate)).
 
-Every TL entry records the `raId` of the RA instance that processed the registration.
-Auditors can isolate every event a compromised instance touched.
+The producer signature identifies the instance that signed each event by its `raId`.
+Auditors can identify the events signed by a compromised instance during that run.
 ADR 010 requires separation of duties:
 the RA's DNS permissions exclude TLSA write access,
 so a compromised RA cannot forge both the certificate and the matching DANE record.

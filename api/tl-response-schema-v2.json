@@ -175,7 +175,7 @@
           "type": "string"
         },
         "raId": {
-          "description": "Registration Authority identifier",
+          "description": "Identifier of the RA instance that signed this event.",
           "type": "string"
         },
         "renewalStatus": {

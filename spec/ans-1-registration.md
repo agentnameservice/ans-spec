@@ -155,7 +155,10 @@ The TL wire envelopes carry an optional `providerId` field on agent events, but 
 
 ## 6. Event set
 
-The RA emits the following events to the ANS-4 Transparency Log. Each event carries the RA instance ID (`raId`) and the RA's producer signature, and is sealed by the TL before becoming visible to consumers.
+The RA signs each event it submits to the Transparency Log. The event's `raId` identifies
+the running RA instance that signed it. Another enrolled instance can sign a later
+event for the same registration under its own `raId` ([ANS-4 §6](ans-4-transparency.md#6-producer-authentication)).
+The event becomes visible to consumers when the log seals it.
 
 New agent events omit TLSA from `dnsRecordsProvisioned`, even when an earlier signed event
 listed it. TL readers MUST NOT require a TLSA entry. Deployments upgrade readers that require
@@ -172,13 +175,10 @@ hashes, and the expiry calculated under §7.3.
 In V3, a server-only registration has an empty identity certificate array. A versionless
 name omits `agent.version`. A versioned name carries the bare value,
 such as `1.2.0`. The RA and TL MUST check that `ansName` matches the name formed from
-`agent.host` and the optional version under ANS-2.
-
-After the RA adopts V3, newly constructed agent events use the [V3 format](ans-4-transparency.md#41-agent-event-formats),
-including events for registrations with a V1 or V2 history. Existing registrations retain
-their identifiers, names, FQDNs and credentials.
-
-A failed update leaves both the registration and its evidence version unchanged. Already signed events, including pending publication and activation retries, retain their original version, bytes and signature. Verified Identity events retain their own format (§6.4).
+`agent.host` and the optional version under ANS-2. The V2 management routes can publish
+V3 events for existing registrations. The registration keeps its ID, name and FQDN when
+its first V3 event seals under [ANS-4 §4.1](ans-4-transparency.md#41-agent-event-formats).
+Verified Identity events keep their own format (§6.4).
 
 An existing credential keeps its original certificate. If its DNS SAN does not cover the
 registered host, it cannot be admitted as a replacement or used under the revised
@@ -204,7 +204,8 @@ and `validServerCerts` identify the primary server certificate and list all serv
 with their `notAfter` dates. A registration with identity bindings includes the corresponding
 `identityCert` and `validIdentityCerts` fields. V2 uses
 `serverCerts` and can omit `identityCerts` for a server-only registration. V3 includes both
-arrays, even when one is empty. Retiring the final server binding requires V3.
+arrays, even when one is empty. Adding an imported Identity Certificate or explicitly
+retiring a certificate binding requires V3, including retirement of the last server binding.
 
 Include any changes already committed to the other role and calculate `expiresAt` under §7.3.
 Preserve the DNS and metadata attestations, omitting any historical
@@ -212,11 +213,12 @@ TLSA entries from `dnsRecordsProvisioned`. Each remaining binding keeps its reco
 certificate facts. The event timestamp alone cannot establish when the RA last verified
 domain control.
 
-Preserve the recorded `domainValidation` method. If the method was never recorded
+For an addition or replacement, record the method of the eligible domain proof (§4.2.1),
+including a fresh check when the original validation method is unknown. A retirement
+preserves the recorded `domainValidation` method. If the method was never recorded
 for an existing registration, a V3 renewal MAY omit it only when the change removes
 previously authorized bindings and leaves the others unchanged in their existing roles.
-An addition or replacement still requires eligible domain proof (§4.2.1) and the
-validation method in the snapshot. [ANS-4 §4.1](ans-4-transparency.md#41-agent-event-formats)
+[ANS-4 §4.1](ans-4-transparency.md#41-agent-event-formats)
 defines how the TL checks the retirement against the preceding evidence.
 
 The RA MUST publish certificate changes for a registration in commit order and replay the

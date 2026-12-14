@@ -96,7 +96,7 @@
           "type": "string",
           "enum": ["AGENT_DEPRECATED", "AGENT_REGISTERED", "AGENT_RENEWED", "AGENT_REVOKED", "AGENT_UPDATED"]
         },
-        "raId": {"type": "string"},
+        "raId": {"type": "string", "minLength": 1, "description": "Runtime identifier of the RA instance that signed this event."},
         "issuedAt": {"type": "string", "format": "date-time"},
         "timestamp": {"type": "string", "format": "date-time"},
         "attestations": {"$ref": "#/definitions/Attestations"},

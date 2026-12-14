@@ -46,6 +46,10 @@ class V3RenewalTest(unittest.TestCase):
     def test_success_carries_forward_existing_identity(self):
         EVENT.validate(self.event)
 
+    def test_runtime_identifier_is_required(self):
+        self.event["raId"] = ""
+        self.assertFalse(EVENT.is_valid(self.event))
+
     def test_v3_renewal_omits_operator_managed_tlsa(self):
         self.event["attestations"]["dnsRecordsProvisioned"] = [{
             "name": "_443._tcp.agent.example.com",

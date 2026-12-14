@@ -46,8 +46,9 @@ ANS-4 does **not** specify:
 | Algorithms | ES256 (ECDSA P-256/SHA-256) | Every TL-produced signature — checkpoint, attestation, receipt, status token — and every producer key is ES256. The JWS layer additionally recognizes RS256 for interoperability (verified if presented, never emitted) and EdDSA on the ANS-0 identity-proof surface |
 | Leaf hash | [RFC 6962 §2.1](https://www.rfc-editor.org/rfc/rfc6962) | `SHA-256(0x00 ‖ JCS(envelope))` over the **fully signed envelope** — including the TL's outer attestation signature. This is the leaf Tessera appends and the hash an offline verifier recomputes when walking an inclusion proof |
 
-JWS protected headers: `alg` and `kid` are REQUIRED on every signature; `typ`, `timestamp` (unix
-seconds at signing), and `raid` (RA instance identifier, producer signatures only) are OPTIONAL.
+Every JWS protected header requires `alg` and `kid`. A producer signature also requires
+`raid`, the runtime identifier of the signing RA instance (§6). The `typ` and `timestamp`
+(Unix seconds at signing) headers are optional.
 
 **TL signing-key topology.** One ECDSA P-256 key drives every outbound TL signature: the C2SP
 checkpoint's primary signature line, the JWS additional-signer line on the same checkpoint, the
@@ -96,15 +97,14 @@ A TL serves these entries as signed, and an exact retry returns the original ent
 The V3 schema describes what a signed entry can carry. ANS-1 and ANS-2 determine which names
 and credentials a Registration Authority may admit. The TL MUST check that the event's
 `ansName` agrees with its host and registration version, when present, and that later events
-preserve the registration's ID, RA, host and assigned name. Within one TL, an agent ID
-on a badge or status token MUST identify a single registration. A TL accepting events from
-several RAs MUST reject a different RA's attempt to publish under an assigned ID.
+preserve the registration's ID, host and assigned name. Within one TL, an agent ID on a
+badge or status token MUST identify a single registration. A later event for that
+registration may come from a different enrolled instance (§6), including its first V3 event.
 
-A TL MUST reject an `AGENT_REGISTERED` event whose `ansName` already belongs to a different
-registration ID from the same RA, with one exception. A versionless name can pass to a new ID
-after the log has sealed `AGENT_REVOKED` for the registration that held it
-([ANS-2 §2.3](ans-2-versioned-naming.md#23-coexistence)). The earlier entries are unchanged
-and remain readable under the earlier ID.
+The RA applies the [name assignment rules in ANS-2 §2.3](ans-2-versioned-naming.md#23-coexistence).
+It may assign a previously activated versionless name to a new ID only after the log seals
+`AGENT_REVOKED` for the registration that held it. The earlier entries remain readable
+under the earlier ID.
 
 Each V3 agent event other than revocation carries the complete current attestation and
 expiry. For a new `AGENT_RENEWED`, the TL MUST require `renewalStatus: SUCCESS` before
@@ -123,17 +123,32 @@ If the published history cannot establish those conditions or already records a 
 method, the TL MUST reject the omission.
 An addition or replacement requires a recorded method even when the number of leaves falls.
 
-After adopting V3, an RA MUST use it for newly constructed agent events, including events for
-existing registrations. A failed change does not switch the registration to V3.
-The RA publishes previously signed events for that registration in order, on their original
-routes and with their original bytes and signatures. Terminal revocation takes precedence
-over any unsealed renewal. After the TL seals `AGENT_REVOKED`, a delayed renewal MUST NOT
-restore the registration.
+**Moving a registration to V3.** The RA MUST use V3 for registration requests it accepts
+after adoption. A request already pending at adoption follows the same rules below as
+an existing registration, including when its activation event has yet to seal. A
+registration with V1 or V2 history keeps its current evidence, subject to the usual expiry
+and status rules. Reading its badge, issuing a status token, or repeating a completed
+operation creates no migration event.
 
-Once a registration has a V3 entry, the TL MUST reject a new V1 or V2 entry for it.
-An exact retry of a sealed event still returns the original entry (§4). If the TL rejected
-an older-format event without sealing it and the transition still applies, the RA signs and
-publishes it in V3. Earlier leaves, signatures and receipts keep their original form.
+The RA MUST use V3 for the first new lifecycle event it can accurately represent. It can
+use its records, the signed history and evidence established by the operation itself.
+Until the registration's first V3 event seals, the RA MAY continue in its existing V1 or
+V2 format if a required historical fact remains unavailable, that format admits the operation,
+and it can fully describe the result. All authorization and evidence requirements for the
+operation still apply. Changes that require V3 under [ANS-1 §6.3](ans-1-registration.md#63-agent_renewed)
+cannot use this exception. If neither format can describe the result, the RA MUST leave the change
+uncommitted and identify the missing evidence. Revocation can use V3 immediately because
+it requires no certificate snapshot or domain-validation method.
+
+Previously signed events retain their original route, bytes and signature. The RA resolves
+pending submissions in order before publishing a later change, except that terminal revocation
+supersedes unsealed renewals. The RA MUST NOT commit a change for legacy publication behind
+a V3 event that could still seal. After the first V3 event seals, the TL MUST reject any new
+V1 or V2 event for that registration. An exact retry of a sealed event still returns its
+original result (§4). If an acknowledgement is lost, the RA retries the original submission.
+If the TL confirms that an event was rejected without sealing and the change still applies,
+the RA can sign a corrected event under these rules. Earlier leaves, signatures and receipts
+remain verifiable in their original form.
 
 ## 5. Public verification API
 
@@ -299,7 +314,17 @@ offline-evidence hop); only the ingest lane (§6) requires the producer credenti
 
 ## 6. Producer authentication
 
-The TL MUST verify that each event came from an authorized RA instance before sealing it. Every submitted event carries a detached-JWS producer signature in the `X-Signature` header; the TL resolves the `(raid, kid)` pair from the signature's protected header against its producer-key registry and rejects an unknown, expired, or revoked key.
+Each time an RA instance starts, it MUST use a unique `raId` for that run. The instance
+uses that ID across the registrations it handles. One RA may operate several instances
+at once. The instance authenticates to the TL using the log operator's chosen method
+and enrolls its `raId` and public signing key. Rotating the signing key changes the `kid`
+while the running instance keeps its `raId`.
+
+Every submission carries a detached JWS in `X-Signature`. The TL MUST verify the signature
+using the enrolled key for the protected `(raid, kid)` pair and reject an unknown,
+expired or revoked key. When the event carries a `raId`, it MUST match the protected
+`raid`. The TL then applies the event and lifecycle rules in §4. The operator may impose
+additional restrictions on submissions.
 
 Producer-key registration:
 

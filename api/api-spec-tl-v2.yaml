@@ -3,10 +3,11 @@ info:
   title: ANS Transparency Log API
   version: "2.0.0"
   description: |
-    Submit each signed agent event on the route for its format. An RA adopting
-    V3 uses it for newly constructed agent events, including changes to existing
-    registrations. Badge and audit reads identify each entry's original format
-    in `schemaVersion`. Verified Identity events use V2.
+    Submit each signed agent event on the route for its format. After an RA
+    adopts V3, newly accepted registrations start in V3. A registration already
+    pending or active moves on the first event it can accurately represent in V3 under
+    ANS-4 section 4.1. Badge and audit reads identify each entry's original
+    format in `schemaVersion`. Verified Identity events use V2.
 
 servers:
   - url: http://localhost:18081
@@ -50,7 +51,9 @@ paths:
             Detached JWS compact serialization over the raw request
             body. Header shape:
             `{alg:ES256, kid:<producer-keyId>, typ:JWT, timestamp:<unix-seconds>, raid:<raId>}`.
-            The `raid` value must match the `raId` in the body.
+            The `raid` value identifies the signing RA instance for this run and
+            must match the `raId` in the body when present. Another enrolled
+            instance may sign a later event for the registration (ANS-4 section 6).
           schema:
             type: string
       requestBody:
@@ -60,8 +63,9 @@ paths:
           authentication, an exact retry on the original route returns the
           existing append result. Before appending a new leaf, the TL MUST
           validate it against `NewV1AgentEvent` on V1 or `NewV2AgentEvent` on
-          V2. For a renewal it also checks the registration's required
-          certificate groups (ANS-4 §§4 and 5.2).
+          V2. Once V3 has sealed for the registration, neither legacy route
+          accepts a new event for it. For a renewal the TL also checks the
+          registration's required certificate groups (ANS-4 §§4 and 5.2).
         content:
           application/json:
             schema:
@@ -844,7 +848,7 @@ paths:
   /internal/v1/producer-keys/ra/{ra_id}:
     get:
       tags: [Admin]
-      summary: List producer keys by RA
+      summary: List producer keys for a running RA instance or a past run
       operationId: listProducerKeysByRaId
       parameters:
         - name: ra_id
@@ -853,7 +857,7 @@ paths:
           schema: { type: string }
       responses:
         '200':
-          description: Keys for the RA (includes revoked rows for audit).
+          description: Keys for the specified RA instance ID, including revoked keys.
           content:
             application/json:
               schema:
@@ -861,7 +865,7 @@ paths:
         '401': { description: Unauthorized }
         '403': { description: Admin privileges required }
         '404':
-          description: No producer keys found for this RA ID.
+          description: No producer keys found for this RA instance ID.
           content:
             application/problem+json:
               schema:
@@ -1242,7 +1246,7 @@ components:
         key_id:         { type: string }
         public_key_pem: { type: string, description: "PEM-wrapped SPKI" }
         algorithm:      { type: string, enum: [ES256] }
-        ra_id:          { type: string }
+        ra_id:          { type: string, description: "Runtime identifier of the RA instance using this key." }
         valid_from:     { type: string, format: date-time }
         expires_at:     { type: string, format: date-time }
         metadata:
