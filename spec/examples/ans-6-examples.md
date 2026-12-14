@@ -83,8 +83,9 @@ COSE_Sign1 [CBOR tag 18]
 ```
 
 The fingerprints above are abbreviated. A log writes the full 64 hex digits after `SHA256:`.
-During the overlap, either certificate listed at key 6 can authenticate a caller. The
-certificate listed only at key 7 can authenticate the server.
+This token was issued after the rotation sealed. Either certificate listed at key 6 can
+authenticate the caller while that certificate is valid. The certificate listed only at
+key 7 can authenticate the server.
 
 ## A.4 Root-keys line
 

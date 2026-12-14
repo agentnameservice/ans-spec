@@ -26,11 +26,11 @@ Each submitted or issued certificate must cover the registered FQDN in a DNS SAN
 
 ## 4. Seal tier
 
-n/a as an identity seal — `fqdn` seals through the **agent** event family
-([ANS-1 §6](../ans-1-registration.md#6-event-set)): the authorized identity/server certificates are
-carried in the `AGENT_REGISTERED`/`AGENT_RENEWED` attestations (`identityCerts[]`,
-`serverCerts[]`) and the provisioned records in `dnsRecordsProvisioned[]`. The FQDN is never
-sealed as an `IDENTITY_*` event and never appears on the identity read surface.
+When the RA uses ANS-4, it reports `ACTIVE` after the TL acknowledges the signed
+`AGENT_REGISTERED` event ([ANS-1 §4.3](../ans-1-registration.md#43-step-3--verify-dns-activation)).
+Later credential changes publish the resulting certificate sets on the same agent stream
+([ANS-1 §6.3](../ans-1-registration.md#63-agent_renewed)). Verified Identities linked to
+the registration have their own event streams.
 
 ## 5. Freshness and monitoring
 
@@ -54,9 +54,7 @@ This profile is required for every agent registration, including at RAs that do 
 
 ## 10. Object schemas
 
-`fqdn` seals no `IDENTITY_*` event and has no Verified-Identity object (the *what*, not the *who*).
-Its sealed object is the agent's **`AGENT_REGISTERED` attestation** — `identityCerts[]`,
-`serverCerts[]`, `dnsRecordsProvisioned[]` — documented in
-[ANS-1 §6.1](../ans-1-registration.md#61-agent_registered). The identity-event conformance schema
-[`api/identity-event-schema-v2.json`](../../api/identity-event-schema-v2.json) does **not** apply
-to the primary anchor; the agent event schema governs it.
+For `AGENT_REGISTERED` and `AGENT_RENEWED` attestations, use the agent event schema for
+the sealed version ([V2](../../api/tl-response-schema-v2.json), [V3](../../api/tl-response-schema-v3.json)).
+V1 retains the singleton and rotation
+fields defined in [ANS-1 §6.3](../ans-1-registration.md#63-agent_renewed).

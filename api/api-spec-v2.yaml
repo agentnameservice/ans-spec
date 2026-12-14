@@ -412,7 +412,8 @@ paths:
       summary: Verify DNS records configured
       description: |
         Verifies that all required DNS records have been configured correctly.
-        This is the final step for external domain registration.
+        When the RA uses the Transparency Log, it commits ACTIVE only after
+        the TL acknowledges the signed AGENT_REGISTERED event.
       operationId: verifyDnsRecords
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
@@ -464,6 +465,21 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: |
+            TL_UNAVAILABLE. The RA did not receive the seal acknowledgement.
+            The registration remains PENDING_DNS. The caller can retry verify-dns.
+          content:
+            application/problem+json:
+              schema:
+                type: object
+                required: [type, title, status, code]
+                properties:
+                  type: { type: string, example: 'about:blank' }
+                  title: { type: string, example: Service Unavailable }
+                  status: { type: integer, enum: [503] }
+                  detail: { type: string }
+                  code: { type: string, example: TL_UNAVAILABLE }
 
   # ──────────────────────────────────────────────────────────────────
   # Revocation
@@ -478,9 +494,16 @@ paths:
 
         **Ownership enforced:** Returns 403 if caller does not own the agent.
 
-        Revocation terminates the registration and its ANS authorizations. It does
-        not revoke imported certificates at their issuers. Domain proof is not
-        required to revoke or cancel.
+        Revocation ends the registration's ANS authorizations. The RA must
+        publish AGENT_REVOKED even if an earlier renewal is still unsealed.
+        Imported certificates remain under their issuers' control. Revocation
+        and cancellation are available without fresh domain proof.
+
+        When cancelling a pending registration, the RA resolves any activation
+        that may have reached the TL. If AGENT_REGISTERED sealed, the RA must
+        publish AGENT_REVOKED and wait for its seal before releasing a
+        versionless name.
+
         PENDING_VALIDATION registrations are not cancellable and will
         auto-expire.
       operationId: revokeAgent
@@ -641,8 +664,10 @@ paths:
       description: |
         Supply a CSR or imported server leaf, including to restore a registration
         with no usable server binding. The RA checks the owner's current domain
-        proof and returns any additional issuer or validation steps. A new leaf
-        is authorized when its binding is published.
+        proof and returns any remaining issuer or validation steps. Only one server
+        renewal may be pending per registration. A completed renewal commits the
+        new binding and its signed AGENT_RENEWED event together. Verifiers can use
+        the new leaf once the TL seals the event.
       operationId: submitServerCertRenewal
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
@@ -794,13 +819,13 @@ paths:
         - $ref: '#/components/parameters/AgentIdPath'
       responses:
         '200':
-          description: BYOC renewal completed synchronously
+          description: CSR or BYOC renewal completed locally with its signed TL event queued for delivery
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/RenewalVerificationResponse'
         '202':
-          description: CSR renewal validated, certificate issuance in progress
+          description: Domain validation succeeded and certificate issuance is still in progress
           content:
             application/json:
               schema:
@@ -891,7 +916,9 @@ paths:
         The registration owner supplies an external leaf or requests private
         issuance where offered. The registration may have no current identity
         binding. An addition requires domain proof and certificate admission
-        under ANS-1 and ANS-2. The key holder proves possession at runtime.
+        under ANS-1 and ANS-2. On completion the RA commits the binding and
+        its signed AGENT_RENEWED event together. The TL may seal it after
+        API success. The key holder proves possession at runtime.
       operationId: submitIdentityCsr
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
@@ -1757,9 +1784,11 @@ components:
         dnsRecordsToRemove:
           type: array
           description: |
-            Record values the owner can remove. Omits values that another
-            ACTIVE or DEPRECATED registration on the same host still
-            announces (ANS-3 section 3).
+            DNS values eligible for removal. The RA omits any value another
+            registration on this host still announces or has been instructed
+            to publish while PENDING_DNS. Before deleting a value, the owner
+            checks that no registration on the host still needs it, including
+            registrations at other RAs (ANS-3 section 3).
           items:
             $ref: '#/components/schemas/DnsRecord'
         links:

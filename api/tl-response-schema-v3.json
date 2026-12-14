@@ -42,7 +42,7 @@
             },
             {
               "type": "object",
-              "properties": {"type": {"type": "string", "enum": ["X509-OV-CLIENT", "X509-EV-CLIENT"]}}
+              "properties": {"type": {"type": "string", "enum": ["X509-DV-CLIENT", "X509-OV-CLIENT", "X509-EV-CLIENT"]}}
             }
           ]
         }
@@ -140,7 +140,18 @@
         },
         {
           "properties": {
-            "eventType": {"type": "string", "enum": ["AGENT_RENEWED", "AGENT_UPDATED", "AGENT_DEPRECATED"]},
+            "eventType": {"type": "string", "enum": ["AGENT_RENEWED"]},
+            "renewalStatus": {"type": "string", "enum": ["SUCCESS"]},
+            "attestations": {
+              "description": "A retirement may omit the domain validation method only if it was never recorded. The TL checks the prior published certificate sets to confirm that the change only removes bindings (ANS-4 §4.1).",
+              "required": ["dnsRecordsProvisioned", "serverCerts", "identityCerts"]
+            }
+          },
+          "required": ["attestations", "expiresAt", "renewalStatus"]
+        },
+        {
+          "properties": {
+            "eventType": {"type": "string", "enum": ["AGENT_UPDATED", "AGENT_DEPRECATED"]},
             "attestations": {"required": ["domainValidation", "dnsRecordsProvisioned", "serverCerts", "identityCerts"]}
           },
           "required": ["attestations", "expiresAt"]

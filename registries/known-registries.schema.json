@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/agentnameservice/ans-spec/registries/known-registries.schema.json",
   "title": "ANS known registries",
-  "description": "Directory of public ANS registries (a Registration Authority and its Transparency Log, per environment) that consumers can choose from. Being listed is not an endorsement and does not make a registry trusted; see registries/README.md.",
+  "description": "Directory of public ANS registries (a Transparency Log and, where publicly reachable, the Registration Authority that publishes to it, per environment) that consumers can choose from. Being listed is not an endorsement and does not make a registry trusted; see registries/README.md.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "updatedAt", "registries"],
@@ -52,13 +52,13 @@
     "environment": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["ra", "tl"],
+      "required": ["tl"],
       "properties": {
         "ra": {
           "type": "string",
           "format": "uri",
           "pattern": "^https://[^/?#]+$",
-          "description": "Registration Authority origin. ANS-1 routes are served under it."
+          "description": "Registration Authority origin. ANS-1 routes are served under it. Absent when the RA is not publicly reachable; tooling then offers no registration operations for the environment, while everything served under tl is unaffected."
         },
         "tl": {
           "type": "string",

@@ -42,9 +42,9 @@ ANS-6 does **not** specify:
 
 - **Caller / callee**: the agent initiating an HTTP request / the agent serving it. Matches the
   usage of [ANS-2 §4](ans-2-versioned-naming.md#4-mtls-with-identity-certificates).
-- **Badge**: the TL's JSON response for an agent's most recent sealed event
-  (`GET /v1/agents/{agentId}`, [ANS-4 §5](ans-4-transparency.md#5-public-verification-api)),
-  carrying the event, a Merkle inclusion proof, a computed `status`, and the TL's signature.
+- **Badge**: the TL's JSON response at `GET /v1/agents/{agentId}`. It carries the sealed event
+  selected under [ANS-4 §5.2](ans-4-transparency.md#52-receipts-status-tokens-checkpoints),
+  its TL signature and computed `status`, and an inclusion proof once a checkpoint covers the event.
 - **Receipt**: a COSE_Sign1 structure carrying an agent's sealed leaf, its RFC 9162 inclusion
   path, and the TL's signature over the leaf (§4.3). Proves *identity*: the agent's registration
   is in the log.
@@ -124,13 +124,16 @@ fingerprint arrays (§7.5), and its whole point is a request path free of per-re
 
 ### 4.1 Badge
 
-`GET /v1/agents/{agentId}` on the TL returns the badge: the agent's most recent sealed event
-wrapped in the TL envelope, with a Merkle inclusion proof (`merkleProof`), a `status` computed at
-query time, and the TL's signature over the payload. Readers use the envelope's `schemaVersion`
-to interpret its signed event under [ANS-4](ans-4-transparency.md). A V3 badge carries the assigned name unchanged. The event
-includes `agent.version` only when the registration has a versioned name.
+`GET /v1/agents/{agentId}` returns the sealed event selected under
+[ANS-4 §5.2](ans-4-transparency.md#52-receipts-status-tokens-checkpoints), the TL's signature
+over its payload, and the status at query time. The badge includes a Merkle inclusion proof
+(`merkleProof`) once a checkpoint covers that event.
 
-V2 and V3 badges expose the following fields.
+Read the event according to its `schemaVersion`. The paths below apply to V2 and V3. A V3
+event omits `agent.version` when the assigned name is versionless. For a V1 badge, use the
+`validServerCerts[]` and `validIdentityCerts[]` arrays, falling back to the corresponding
+singleton when its array is absent. Historical V1 and V2 events can carry either `v1.0.0` or
+`1.0.0`. Verify the payload with the spelling it was signed with.
 
 | Value | Path |
 | --- | --- |
@@ -153,7 +156,7 @@ Status values and their connection semantics:
 | Status | Meaning | Valid for connections? |
 | --- | --- | --- |
 | `ACTIVE` | Registered and in good standing | Yes |
-| `WARNING` | Certificate expires soon (RA-configured window) | Yes |
+| `WARNING` | A required certificate group approaches its latest expiry (TL warning window) | Yes |
 | `DEPRECATED` | Move to another registration when possible ([ANS-1 §4.4](ans-1-registration.md#44-the-state-machine)) | Yes |
 | `EXPIRED` | A required certificate group has lapsed or the last server binding was retired | No. Replacement can restore eligibility |
 | `REVOKED` | Registration explicitly revoked (terminal) | No |
@@ -267,11 +270,11 @@ Input: receiptBytes, trusted key set (from /root-keys)
 ```
 
 A receipt never goes stale — the tree is append-only, so a valid inclusion proof is valid
-forever. It also never proves liveness: a receipt for a since-revoked agent still verifies.
-Always pair it with a status token or badge status check (§11.2). When a verifier uses a
-receipt with a status token, both MUST verify under the same trusted TL. The receipt
-event's `ansId` MUST match the token's `agentId`. Compare the full `ansName`, including
-any version prefix, with DNS labels compared case-insensitively. Reject a mismatch.
+forever. A receipt for a revoked agent or an unsuccessful historical renewal still verifies.
+Use the current badge or status token to check liveness and the authorized certificates (§11.2).
+When a verifier uses a receipt with a status token, both MUST verify under the same trusted TL.
+The receipt event's `ansId` MUST match the token's `agentId`. Compare the full `ansName`,
+including any version prefix, with DNS labels compared case-insensitively. Reject a mismatch.
 
 ### 4.4 Status token
 
@@ -285,7 +288,7 @@ header carries `1` (alg) = `-7`, `4` (kid) as in §4.3, and `3` (content type) =
 | 1 | `agentId` | UUID string |
 | 2 | `status` | `ACTIVE`, `WARNING`, `DEPRECATED`, `EXPIRED`, `REVOKED` |
 | 3 | `iat` | int64, Unix seconds |
-| 4 | `exp` | int64, Unix seconds (default TTL one hour) |
+| 4 | `exp` | int64, Unix seconds, bounded by the configured TTL (default one hour) and the certificate evidence under [ANS-4 §5.2](ans-4-transparency.md#52-receipts-status-tokens-checkpoints) |
 | 5 | `ansName` | e.g. `ans://v1.0.0.agent.example.com` |
 | 6 | `validIdentityCerts` | array of cert entries |
 | 7 | `validServerCerts` | array of cert entries |
@@ -296,7 +299,8 @@ DER-encoded leaf certificate. The TL MUST encode it as a CBOR text string: `SHA2
 followed by 64 lowercase hexadecimal digits. Verifiers MUST accept that text form and the
 32-byte CBOR byte string containing the same digest. In either form, the digest must match
 the presented leaf in the list for its role (§5–§7). Key 2 describes the certificate type,
-such as `X509-EXTERNAL` for an imported Identity Certificate.
+as recorded in the selected snapshot, including legacy `X509-DV-CLIENT` and imported
+`X509-EXTERNAL`. Verifiers that compare this informational label should ignore case.
 
 A token can list more than one valid certificate during rotation. An empty or absent list
 authorizes none for that role. `metadataHashes` lets a verifier check the integrity of a fetched
@@ -399,9 +403,8 @@ mechanism this spec verifies.
 
 Artifacts are refreshed by each agent's own runtime in the background, never in the request path:
 
-- **Status token**: re-fetched on an interval comfortably inside the TTL (the reference
-  implementation polls every ~30 minutes against a one-hour TTL; proactive refresh at 50% TTL is
-  a reasonable default).
+- **Status token**: refresh before its actual `exp`. Refreshing halfway between `iat` and
+  `exp` allows for an overlap certificate that shortens the configured lifetime.
 - **Receipt**: re-fetched only when the agent's latest sealed event changes — certificate
   rotation or initial registration ([ANS-1 §7](ans-1-registration.md#7-lifecycle-operations)).
 
@@ -506,8 +509,8 @@ sequenceDiagram
    the badge tier.
 3. **Verify the receipt** (§4.3 algorithm). Malformed → fall back to badge tier; a *failed*
    Merkle proof or signature → reject (§9).
-4. **Verify the status token** (§4.4). If the evidence is stale, apply §9. Reject a registration
-   with `EXPIRED` or `REVOKED` status.
+4. **Verify the status token** (§4.4 algorithm). For an expired token, apply §9.4. For an
+   `EXPIRED` or `REVOKED` agent, reject.
 5. **Bind to the connection.** The Server Certificate's fingerprint must equal some
    `validServerCerts` entry; the receipt event's `agent.host` must equal the host the caller
    resolved and dialed, and the certificate must pass standard hostname verification against that
@@ -961,10 +964,16 @@ DNS answer order, SVCB values and release numbers do not establish a preference.
 
 ### 8.2 Certificate rotation
 
-The new certificate has a new full-leaf fingerprint even if it reuses the same key. During
-planned rotation both leaves may be authorized. Obtain evidence listing the replacement
-before switching to it. On a mismatch against a cached badge, refresh once before rejecting.
-A TLSA check follows §5.3.
+A replacement certificate has a new fingerprint even if it reuses the key. The RA can
+report completion before the TL seals the change. Before switching certificates, obtain
+an authenticated badge or status token that lists the replacement. During overlap the
+operator can continue using a still-valid certificate covered by current evidence.
+
+- **Badge tier.** On a fingerprint mismatch against a cached badge, refresh once. Reject the
+  certificate if the appropriate group still lacks its fingerprint.
+- **SCITT tier.** The presented status token MUST list the certificate in the appropriate
+  role. An earlier token can still be valid while lacking the replacement fingerprint.
+- **DANE.** Apply §5.3 to the full set of overlapping TLSA records.
 
 Retiring a binding withdraws that leaf for one role and registration. A verifier MUST use the
 resulting fingerprint set once it observes the change and must not combine entries from old
@@ -1000,13 +1009,11 @@ fail-open-with-cache applies to an unreachable TL, never to a record that is aff
 | Proceed without ANS authentication | Application policy may admit anonymous traffic | MUST NOT attribute the request to an ANS registration |
 
 **The outage cascades across tiers.** Badges and status tokens come from the same log, so a TL
-outage degrades both tiers at once: §9.4's badge fallback lands on this section's outage rows,
-not on a live tier. The onset is bounded — nothing changes until the status-token TTL + skew
-(plus any §9.4 grace) expires, so the offline property absorbs any outage shorter than that
-bound. Past it, the remaining choices are the cached-badge row, whose staleness threshold now
-also bounds a growing revocation blind spot (§11.1), or failing closed. Deployments SHOULD
-treat the token TTL as their TL-outage budget and set the badge-cache staleness threshold with
-the composed exposure in mind.
+outage degrades both tiers at once. The §9.4 badge fallback follows the outage policies above.
+Offline verification can continue through the token's actual `exp` plus permitted skew and
+any §9.4 grace. Past that point, the remaining choices are the cached-badge row or failing
+closed. Deployments SHOULD account for revocation latency (§11.1) when setting their
+badge-cache staleness threshold.
 
 ### 9.3 Receipt unavailable (SCITT tier)
 

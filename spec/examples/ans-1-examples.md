@@ -133,10 +133,15 @@ fingerprint at label 7. Peers can still verify the service as a callee.
 
 Submitted to `POST /v1/agents/{agentId}/revoke` (V2: `POST /v2/ans/agents/{agentId}/revoke`). `reason` is required (an RFC 5280 revocation reason name token); `comments` is optional, max 200 chars. The sealed `AGENT_REVOKED` event canonicalizes `reason` to `revocationReasonCode` so the immutable record is unambiguous.
 
+Suppose the RA has already accepted a server renewal but the TL has not sealed it. The RA can
+publish the revocation immediately. Once it seals, the TL reports `REVOKED` and returns HTTP
+410 for the status token. Retrying the earlier renewal cannot restore this registration.
+
 ## A.4 Certificate expiry during overlap
 
-At `2026-11-01T00:00:00Z`, assume a sealed `AGENT_REGISTERED` attestation whose certificate evidence
-lists these four currently valid certificates. All expiry dates below mean `00:00:00Z` on that date.
+At `2026-11-01T00:00:00Z`, an Identity Certificate rotation adds a second Identity Certificate
+while two Server Certificates are still valid. The sealed `AGENT_RENEWED` snapshot includes all
+four. All expiry dates below mean `00:00:00Z` on that date.
 
 | Certificate group | First certificate expires | Second certificate expires | Latest group expiry |
 | --- | --- | --- | --- |
@@ -151,9 +156,15 @@ identityExpiry = max(2027-10-01, 2027-12-01) = 2027-12-01
 expiresAt      = min(2027-01-01, 2027-12-01) = 2027-01-01
 ```
 
-The attested `expiresAt` is therefore `2027-01-01T00:00:00Z`. After `2026-12-01T00:00:00Z`, the first
-Server Certificate has expired, but the second Server Certificate remains valid and the Identity
-Certificate group remains valid beyond it. The Server Certificate group's validity includes
+The badge now carries all four fingerprints. A status token issued on November 1 lists both
+Identity Certificates and both Server Certificates. A token issued before the rotation cannot
+authorize the new Identity Certificate.
+
+A token issued at `2026-11-30T23:30:00Z` with a configured one-hour lifetime lists all four
+fingerprints. The first Server Certificate expires 30 minutes later, so the token's `exp` is
+`2026-12-01T00:00:00Z`. A token issued one second after that instant lists only the second
+Server Certificate and both Identity Certificates. The badge retains all four fingerprints
+and its attested `expiresAt` of `2027-01-01T00:00:00Z`. The Server Certificate group's validity includes
 `2027-01-01T00:00:00Z`; it lapses only when the current instant is later than that boundary.
 
 If no Identity Certificate is authorized, only the server group participates. In this example its expiry is `2027-01-01T00:00:00Z`. If an authorized identity group expires, it continues to count until the owner replaces or explicitly retires its bindings.
@@ -172,14 +183,69 @@ expiresAt      = 2026-09-01T00:00:00Z
 On `2026-09-13`, its stored RA status remains `ACTIVE`, but the Identity Certificate has expired.
 The AHP completes Server Certificate renewal with a replacement expiring on `2026-12-12T00:00:00Z`.
 
-The RA accepts the renewal and publishes an `AGENT_RENEWED` snapshot. Its server group now includes the
-replacement. The identity group still expires on September 1, so TL readers continue to see `EXPIRED` .
-The owner can authorize a new Identity Certificate or explicitly retire the lapsed identity binding. In
-the latter case the registration can resume serving on the new Server Certificate but has no ANS caller
-credential.
+For either CSR or BYOC, completion commits the replacement and the signed event together.
+Until the TL seals it, the badge still serves the activation snapshot. Here the RA is publishing
+its first V3 renewal for a registration whose Identity Certificate was recorded as
+`X509-DV-CLIENT` in V1. The relevant fields in the new event are shown below.
+
+```json
+{
+  "eventType": "AGENT_RENEWED",
+  "renewalStatus": "SUCCESS",
+  "attestations": {
+    "serverCerts": [
+      {
+        "fingerprint": "SHA256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "type": "X509-DV-SERVER",
+        "notAfter": "2026-10-01T00:00:00Z"
+      },
+      {
+        "fingerprint": "SHA256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "type": "X509-DV-SERVER",
+        "notAfter": "2026-12-12T00:00:00Z"
+      }
+    ],
+    "identityCerts": [
+      {
+        "fingerprint": "SHA256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "type": "X509-DV-CLIENT",
+        "notAfter": "2026-09-01T00:00:00Z"
+      }
+    ]
+  },
+  "expiresAt": "2026-09-01T00:00:00Z"
+}
+```
+
+After sealing, the badge includes both server fingerprints and the original expired identity
+fingerprint. The stored RA status is still `ACTIVE`, but the badge reports `EXPIRED` and the
+status-token endpoint returns HTTP 410. The original activation event remains in the audit history.
+
+The owner can restore service by authorizing a new Identity Certificate or explicitly
+retiring the expired identity binding. After retirement the registration can serve on the
+Server Certificate and has no ANS caller credential.
 
 ## A.6 Shared domain proof and separate certificate roles
 
 An owner validates `example.com` by DNS-01 on December 1 at 12:00 UTC. With the maximum reuse window, that owner can register `support.example.com` and `api.support.example.com` through the same RA before December 31 at 12:00 UTC. A leaf with `DNS:*.example.com` covers the first host only. The second registration needs a certificate that covers its own host.
 
 After December 31 at 12:00 UTC, the owner may still retire the server binding without a fresh challenge. With no server binding, current evidence reports `EXPIRED`. To recover the same registration, the owner completes a fresh domain challenge and authorizes a replacement server leaf. Once the replacement is published, peers can verify it under the original registration identifier.
+
+## A.7 Certificate retirement with no recorded domain-validation method
+
+A versioned registration's last eligible snapshot lists one server leaf and one identity leaf.
+Both are still valid. Its historical record has no domain-validation method. The following
+cases each start from that same snapshot. The RA submits a complete V3 renewal with
+`renewalStatus: SUCCESS` and omits `domainValidation`.
+
+| Submitted change | Expected result at the TL |
+| --- | --- |
+| Remove the identity leaf and retain the server leaf | Seal. Fresh tokens authorize the server and list no caller certificate. |
+| Remove the server leaf and retain the identity leaf | Seal with `expiresAt` equal to the event timestamp. The registration is immediately `EXPIRED` and the token endpoint returns HTTP 410. |
+| Keep both leaves unchanged | Reject. Nothing was retired. |
+| Add a leaf, replace a leaf, or move a leaf into a role that did not authorize it | Reject. Each change grants a new binding. |
+| Remove a leaf and change a retained leaf's expiry or the registered metadata | Reject. Retirement preserves the other recorded facts. |
+
+The TL needs the preceding eligible evidence to determine which bindings were removed. If it
+cannot establish that prior state, it rejects the omission. If the prior evidence records a
+validation method, the renewal carries it forward.

@@ -91,7 +91,10 @@ Proof expiry alone has no effect on discovery, published status, or authenticati
 
 After publishing the production records, the AHP calls `verifyDNS(agentId)`. The RA queries the records live; a DNSSEC-authenticated mismatch blocks activation. TLSA, SVCB, and HTTPS lookups carry the resolver's DNSSEC Authenticated-Data result into the sealed event as `dnsRecordsProvisioned[].dnssecVerified`; TXT lookups do not carry the flag.
 
-At activation the domain proof must still qualify under §4.2.1. When the records verify, the RA accepts the registration as `ACTIVE` and signs its `AGENT_REGISTERED` event for publication. Retries preserve the original signed bytes.
+Once the DNS records verify and the owner's domain proof qualifies under §4.2.1, the RA
+signs and submits `AGENT_REGISTERED` to the TL. It MUST wait for acknowledgement of the seal
+before committing `ACTIVE` or reporting success. If acknowledgement is lost, a retry
+of `verifyDNS` submits the original signed bytes.
 
 ### 4.4 The state machine
 
@@ -105,7 +108,7 @@ At activation the domain proof must still qualify under §4.2.1. When the record
                     ┌──────────────┐         ┌───────────────────┐
                     │ PENDING_DNS  │────────▶│ EXPIRED / REVOKED │
                     └──────┬───────┘         └───────────────────┘
-                           │ published records verified
+                           │ DNS verified and TL seal acknowledged where applicable
                            ▼
                     ┌──────────────┐         ┌──────────────┐
                     │    ACTIVE    │────────▶│  DEPRECATED  │
@@ -118,7 +121,18 @@ At activation the domain proof must still qualify under §4.2.1. When the record
                     └──────────────────────────────────────────┘
 ```
 
-At the RA, `REVOKED` is terminal and repeated revocation is idempotent. A pending registration that fails or expires before activation is also terminal. A pending registration may be cancelled unless it is still awaiting its initial domain challenge (`CANNOT_CANCEL`). A registration that never activated has no public lifecycle events.
+Revocation is terminal and repeated revocation is idempotent. A pending request that
+fails or expires also ends permanently. Cancellation MUST prevent further activation
+submissions and any in-flight `verifyDNS` from committing `ACTIVE`. The RA refuses an
+owner's request to cancel a registration still awaiting its initial domain challenge
+(`CANNOT_CANCEL`).
+
+If `AGENT_REGISTERED` may have reached the TL, the RA MUST durably record the cancellation and
+reconcile the submission with the TL. A missing acknowledgement alone does not establish failure.
+If the event seals, the RA MUST queue a signed `AGENT_REVOKED` for delivery before clearing the
+cancellation record. If activation was never submitted or definitively failed without sealing,
+there is no public registration to revoke. The outcome determines when the RA can release
+a versionless name under [ANS-2 §2.3](ans-2-versioned-naming.md#23-coexistence).
 
 After activation the TL can report `EXPIRED` because the registration has no usable certificate in a required role. This status is recoverable on the existing registration (§7.3). An activated registration can also be deprecated. Certificate changes on an activated registration produce renewal events (§6.3).
 
@@ -141,18 +155,21 @@ The RA emits the following events to the ANS-4 Transparency Log. Each event carr
 
 ### 6.1 `AGENT_REGISTERED`
 
-At activation the RA publishes the registration ID (`ansId`), assigned ANSName and agent
-details. The event carries the authorized certificate sets, verified DNS records, domain
-validation method, any declared metadata hashes, and the expiry calculated under §7.3.
-The identity certificate array is empty for a server-only registration.
+During `verifyDNS`, the RA submits the registration ID (`ansId`), assigned ANSName and
+agent details to the TL before committing `ACTIVE` (§4.3). The event carries the authorized
+certificate sets, verified DNS records, domain validation method, any declared metadata
+hashes, and the expiry calculated under §7.3.
 
-In V3, a versionless name omits `agent.version`. A versioned name carries the bare value,
+In V3, a server-only registration has an empty identity certificate array. A versionless
+name omits `agent.version`. A versioned name carries the bare value,
 such as `1.2.0`. The RA and TL MUST check that `ansName` matches the name formed from
 `agent.host` and the optional version under ANS-2.
 
-Newly constructed agent events use the V3 format in [ANS-4](ans-4-transparency.md), including events for registrations with a V1 or V2 history. Existing registrations retain their identifiers, names, FQDNs and credentials. A legacy leaf without the required DNS coverage must be retired or replaced before an operation can rely on that coverage.
+After the RA adopts V3, newly constructed agent events use the [V3 format](ans-4-transparency.md#41-agent-event-formats),
+including events for registrations with a V1 or V2 history. Existing registrations retain
+their identifiers, names, FQDNs and credentials.
 
-A failed update leaves both the registration and its evidence version unchanged. Already signed events, including pending publication and activation retries, retain their original version, bytes and signature. After adoption, all newly constructed events for that registration MUST use V3. Verified Identity events retain their own format (§6.4).
+A failed update leaves both the registration and its evidence version unchanged. Already signed events, including pending publication and activation retries, retain their original version, bytes and signature. Verified Identity events retain their own format (§6.4).
 
 An existing credential keeps its original certificate. If its DNS SAN does not cover the
 registered host, it cannot be admitted as a replacement or used under the revised
@@ -168,13 +185,30 @@ friendlier short field name `reason`; the sealed event canonicalizes to `revocat
 
 ### 6.3 `AGENT_RENEWED`
 
-Whenever the RA accepts a change to an activated registration's authorized certificates, it MUST publish
-the complete resulting certificate sets in an `AGENT_RENEWED` event. Include both roles even when one is
-empty. Preserve the registration's other current attestations, including domain validation, DNS and
-metadata, and calculate expiry under §7.3. A newly accepted certificate change is visible to verifiers
-once the TL seals it.
+When a certificate change is completed for an activated registration, the RA MUST sign
+an `AGENT_RENEWED` event with `renewalStatus: SUCCESS`. It MUST commit the change, its
+completion and the signed event for delivery together. The RA may report success before
+the event is sealed. Verifiers see the new certificate set once the TL seals it.
 
-The RA MUST publish changes for a registration in acceptance order. A retry, concurrent renewal, or cancellation MUST NOT restore a retired binding or replace newer evidence with an older snapshot. A rejected operation and an idempotent repeat produce no new event. Earlier sealed events remain available unchanged. `AGENT_DEPRECATED` identifies a separate lifecycle transition.
+The event carries the complete resulting `serverCerts` and `identityCerts` arrays, even
+when one is empty. Include any changes already committed to the other role, preserve
+current DNS and metadata attestations, and calculate `expiresAt` under §7.3. Each
+remaining binding keeps its recorded certificate facts. The event timestamp alone cannot
+establish when the RA last verified domain control.
+
+Preserve the recorded `domainValidation` method. If the method was never recorded
+for an existing registration, a V3 renewal MAY omit it only when the change removes
+previously authorized bindings and leaves the others unchanged in their existing roles.
+An addition or replacement still requires eligible domain proof (§4.2.1) and the
+validation method in the snapshot. [ANS-4 §4.1](ans-4-transparency.md#41-agent-event-formats)
+defines how the TL checks the retirement against the preceding evidence.
+
+The RA MUST publish certificate changes for a registration in commit order and replay the
+original signed bytes on retry. An unsealed renewal MUST NOT delay publication of a
+terminal `AGENT_REVOKED` or restore a revoked registration. A retry, concurrent
+renewal or cancellation MUST NOT restore a retired binding or replace newer certificate
+evidence. A pending, failed or cancelled operation and an idempotent repeat produce no
+new renewal event. Earlier sealed events remain available in the audit history.
 
 ### 6.4 Identity events (V2)
 
@@ -217,9 +251,9 @@ If the owner chooses a separate registration on the same host, the RA applies th
 [ANS-2 coexistence rules](ans-2-versioned-naming.md#23-coexistence). To retire a registration
 that another replaces, the owner revokes the old registration with reason `SUPERSEDED`. The
 TL records `AGENT_REVOKED` and the old registration's status becomes `REVOKED`, a terminal
-state. The owner removes a DNS value listed in the revocation response only if no other
-live registration still uses it. A verifier holding an earlier status token
-can continue to accept it within the [ANS-6 freshness limits](ans-6-agent-authentication.md#111-revocation-latency).
+state. Before removing a listed DNS value, the owner checks whether another registration
+uses it or has been asked to publish it for activation ([ANS-3 §3](ans-3-dns-publication.md#3-record-set-and-child-label-structure)).
+A verifier holding an earlier status token can continue to accept it within the [ANS-6 freshness limits](ans-6-agent-authentication.md#111-revocation-latency).
 
 ### 7.2 Managing certificate bindings
 
@@ -242,21 +276,29 @@ During a planned rotation, add the replacement, wait for its fingerprint to appe
 
 To contain a compromised key, an owner can retire it first, even when domain proof has lapsed. Retire every affected leaf using that key in each registration and role, then authorize a replacement with a new key. Removal is scoped to the named registration, role and fingerprint. The same leaf can still be authorized elsewhere or in the other role.
 
+For a legacy registration whose domain-validation method was never recorded, the owner
+can still retire a binding under §6.3.
+
 A retirement returns `202` when accepted for publication. Repeating it for a known retired binding
-succeeds without another event. An unknown binding in the named role returns `404` . Cancelling a pending
+succeeds without another event. An unknown binding in the named role returns `404`. Cancelling a pending
 server renewal only cancels that request. A mutation's management response does not establish that the
 change is visible to peers. The owner can confirm the resulting certificate set in the TL. Older signed
 status evidence remains usable until its normal freshness or certificate-validity limit under ANS-6.
 
 ### 7.3 Expiry
 
-Server Certificates are required at activation. Identity Certificates are optional. For each nonempty role, take the latest `notAfter` among its authorized certificates. The registration's `expiresAt` is the earliest of those role expirations. Compare RFC 3339 instants in UTC. A certificate's validity includes the `notAfter` instant (RFC 5280 §4.1.2.5).
+For `AGENT_REGISTERED` and `AGENT_RENEWED`, the RA MUST calculate `expiresAt` from the
+certificates in the snapshot. Server Certificates are required at activation. Identity
+Certificates are optional. Take the latest `notAfter` in each nonempty role, then the
+earliest of those role expirations. Compare RFC 3339 instants in UTC. A certificate is
+valid through its `notAfter` instant (RFC 5280 §4.1.2.5).
 
-Each new snapshot carries both certificate sets. The RA MUST retain a lapsed identity group in the
-calculation until the owner replaces or explicitly retires it. Expiry of a leaf alone never grants a
-longer registration lifetime. When the owner retires the last Identity Certificate, `identityCerts` is
-empty and only the server group sets `expiresAt` . The registration can still serve as a callee, but has
-no credential for ANS caller authentication.
+When every certificate in a required role has expired, the RA MUST retain at least the
+last-expiring leaf with its original fingerprint and `notAfter` until replacement or
+explicit retirement. Expiry alone cannot extend the registration's lifetime. If the owner
+retires the last Identity Certificate, `identityCerts` is empty and only the server role
+sets `expiresAt`. The registration can still serve as a callee and has no credential for
+ANS caller authentication.
 
 The owner MAY retire the last Server Certificate. In that snapshot `serverCerts` is empty and `expiresAt`
 equals the event timestamp. The registration is immediately `EXPIRED` in fresh public evidence, including
@@ -264,7 +306,13 @@ at the timestamp itself. Discovery MUST exclude it from active results. The RA M
 the same registration identifier. Once a replacement is admitted and published, current status is derived
 again from the new snapshot.
 
-A published expiry never extends an individual certificate's validity. A fresh, complete snapshot can restore the registration after a lapse without rewriting its history. The owner may renew either role while the other is expired. Terminal revocation cannot be reversed this way. See the [worked examples](examples/ans-1-examples.md#a4-certificate-expiry-during-overlap).
+A published expiry never extends an individual certificate's validity. Certificate lapse
+on an activated registration leaves its RA state unchanged and produces no event. The TL
+derives public status from the current snapshot under [ANS-4 §5.2](ans-4-transparency.md#52-receipts-status-tokens-checkpoints).
+The owner may renew either role while the other is expired. If a required role remains
+lapsed, the registration still reports `EXPIRED`. A complete snapshot restoring every
+required role can restore eligibility on the same registration. Revocation is permanent.
+See the [overlap and partial-renewal examples](examples/ans-1-examples.md#a4-certificate-expiry-during-overlap).
 
 ## 8. RA key management
 
@@ -298,7 +346,9 @@ A domain transfer does not transfer the registration's history, the prior owner'
 | Scenario | Consequence | RA response |
 | --- | --- | --- |
 | AHP unavailable for extended period | Certificates expire; TLS fails | The RA cannot auto-renew (the key holder controls its private keys). RA state is unchanged; the TL derives `WARNING` and then `EXPIRED` at read time from the sealed `expiresAt` |
-| TL unavailable | Agent-lane event delivery is deferred | The RA retries publication with the original signed bytes. Consumers continue to rely on previously published evidence within its normal freshness limits. Identity-lane writes (ANS-0) instead fail closed with `TL_UNAVAILABLE` |
+| TL unavailable during activation | The registration remains `PENDING_DNS` | Return `503 TL_UNAVAILABLE`. The AHP can retry `verifyDNS` (§4.3). |
+| TL unavailable after an accepted certificate change | The certificate change commits locally with its signed snapshot queued for delivery | Retry the original signed bytes unless revocation supersedes the renewal (§6.3). |
+| TL unavailable during an identity-lane write (ANS-0) | The write fails closed | Return `503 TL_UNAVAILABLE`. |
 
 ## Appendix A: Worked examples (non-normative)
 

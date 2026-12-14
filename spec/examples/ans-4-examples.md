@@ -83,7 +83,11 @@ leaf rather than appending a new one.
 | `payload.producer.signature` | RA's detached JWS over the inner event, retained for forensic purposes |
 | `signature` | TL's detached JWS attestation over the JCS-canonical `payload` |
 
-`merkleProof.path` holds log₂(`treeSize`) hashes (about 30 for a billion events, under 1KB). The JSON `merkleProof` and the binary COSE receipt at `GET /v1/agents/{agentId}/receipt` carry the same proof with identical verification semantics ([ANS-4 §5.2](../ans-4-transparency.md#52-receipts-status-tokens-checkpoints)).
+`merkleProof.path` holds log₂(`treeSize`) hashes (about 30 for a billion events, under 1KB).
+The badge proves inclusion of the selected event. The COSE receipt at `GET /v1/agents/{agentId}/receipt`
+proves inclusion of the latest sealed event. If the latest event is a historical `FAILED` renewal,
+the receipt proves that renewal while the badge proves the preceding eligible event. Verify each
+proof against its own leaf and checkpoint ([ANS-4 §5.2](../ans-4-transparency.md#52-receipts-status-tokens-checkpoints)).
 
 ## A.3 Revocation event — V3 TL format
 
@@ -104,7 +108,8 @@ leaf rather than appending a new one.
 }
 ```
 
-The revocation event carries no `attestations` block — it records the transition (`revocationReasonCode`, an RFC 5280 reason name token, and `revokedAt`) against the same `ansId` whose `AGENT_REGISTERED` leaf holds the attested state.
+The event identifies the registration by `ansId` and records the time and reason for
+revocation. It can omit `attestations` in either V2 or V3.
 
 ## A.4 Producer key registration
 
