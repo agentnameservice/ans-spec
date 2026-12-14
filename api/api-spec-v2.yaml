@@ -334,7 +334,8 @@ paths:
       summary: Verify DNS records configured
       description: |
         Verifies that all required DNS records have been configured correctly.
-        This is the final step for external domain registration.
+        When the RA uses the Transparency Log, it commits ACTIVE only after
+        the TL acknowledges the signed AGENT_REGISTERED event.
       operationId: verifyDnsRecords
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
@@ -375,6 +376,21 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: |
+            TL_UNAVAILABLE. The RA did not receive the seal acknowledgement.
+            The registration remains PENDING_DNS. The caller can retry verify-dns.
+          content:
+            application/problem+json:
+              schema:
+                type: object
+                required: [type, title, status, code]
+                properties:
+                  type: { type: string, example: 'about:blank' }
+                  title: { type: string, example: Service Unavailable }
+                  status: { type: integer, enum: [503] }
+                  detail: { type: string }
+                  code: { type: string, example: TL_UNAVAILABLE }
 
   # ──────────────────────────────────────────────────────────────────
   # Revocation
@@ -393,7 +409,9 @@ paths:
         other security reasons. Certificate added to CRL, registry entry flagged.
 
         For PENDING registrations (PENDING_CERTS or PENDING_DNS): Cancels
-        the registration, revokes any already-issued certificates.
+        the registration and revokes any already-issued Identity Certificates.
+        If activation may have reached the TL, the RA reconciles the submission
+        and queues AGENT_REVOKED if the TL sealed AGENT_REGISTERED.
 
         PENDING_VALIDATION registrations are not cancellable and will
         auto-expire.
@@ -552,7 +570,9 @@ paths:
       description: |
         Initiates server certificate renewal. Supports CSR path (RA issues)
         or BYOC path (client provides certificate). Only one pending renewal
-        allowed per agent.
+        allowed per agent. On completion the RA commits the certificate and
+        queues its signed AGENT_RENEWED event together. The TL can seal it
+        after the API reports completion.
       operationId: submitServerCertRenewal
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
@@ -701,13 +721,13 @@ paths:
         - $ref: '#/components/parameters/AgentIdPath'
       responses:
         '200':
-          description: BYOC renewal completed synchronously
+          description: CSR or BYOC renewal completed locally with its signed TL event queued for delivery
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/RenewalVerificationResponse'
         '202':
-          description: CSR renewal validated, certificate issuance in progress
+          description: Domain validation succeeded and certificate issuance is still in progress
           content:
             application/json:
               schema:
@@ -792,7 +812,10 @@ paths:
       tags:
         - Certificate Management
       summary: Submit identity certificate CSR
-      description: Submits a CSR for the agent's identity certificate.
+      description: |
+        Submits a CSR for the agent's identity certificate. On completed
+        rotation the RA commits the certificate and queues its signed
+        AGENT_RENEWED event together. The TL can seal it after API success.
       operationId: submitIdentityCsr
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'

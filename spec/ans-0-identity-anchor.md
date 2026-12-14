@@ -287,7 +287,7 @@ row state stands. If the TL *rejects* the event (a producer-side bug), the opera
 (`502 TL_REJECTED_EVENT`). Consequence: the RA row can never be ahead of the log — anything the
 RA reports as set up is resolvable in the TL at that moment.
 
-This mirrors the rule ANS-1 §4.2 applies to agent activation (an agent MUST NOT activate without
+This mirrors the rule ANS-1 §4.3 applies to agent activation (an agent MUST NOT activate without
 a sealed event). The RA serializes concurrent verify attempts on one nonce with a short-TTL
 provisional **claim** taken before the seal round trip (a second concurrent attempt gets
 `409 VERIFICATION_IN_FLIGHT`); failed attempts release the claim. Revoke and link/unlink commit
@@ -311,9 +311,9 @@ identity gets nothing.
 status; the TL-computed read-time badge states `WARNING`/`EXPIRED` are not registration statuses,
 so they do not appear here — but the §8.2 visibility predicate, which reads the TL badge status,
 additionally treats `WARNING` as live.) Terminal agents (`REVOKED`/`EXPIRED`/`FAILED`) and
-pre-activation agents are rejected with `AGENT_NOT_LINKABLE` (a terminal link is dead on arrival
-under the §8.2 predicate; a pre-activation agent has no sealed presence to join). `DEPRECATED` is
-deliberately linkable: it still serves during migration and the who remains true.
+pre-activation agents are rejected with `AGENT_NOT_LINKABLE`, even if the TL has already sealed
+`AGENT_REGISTERED` while the RA is still awaiting acknowledgement. A `DEPRECATED` registration remains
+linkable while it serves during migration.
 
 **No link signature.** Within one owner, a link asserts a fact the owner gate already establishes
 — these ARE the owner's agents and identity; the only *false* binding (cross-owner) is blocked by
