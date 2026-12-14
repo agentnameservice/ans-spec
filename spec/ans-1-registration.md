@@ -138,7 +138,7 @@ cancellation record. If activation was never submitted or definitively failed wi
 there is no public registration to revoke. The outcome determines when the RA can release
 a versionless name under [ANS-2 §2.3](ans-2-versioned-naming.md#23-coexistence).
 
-After activation the TL can report `EXPIRED` because the registration has no usable certificate in a required role. This status is recoverable on the existing registration (§7.3). An activated registration can also be deprecated. Certificate changes on an activated registration produce renewal events (§6.3).
+After activation the TL can report `EXPIRED` because the registration has no usable certificate in a required role. This status is recoverable on the existing registration (§7.3). The TL recognizes `AGENT_DEPRECATED`. The management API defines no operation to request deprecation. Certificate changes on an activated registration produce renewal events (§6.3).
 
 ## 5. Identifiers
 
@@ -199,9 +199,15 @@ an `AGENT_RENEWED` event with `renewalStatus: SUCCESS`. It MUST commit the chang
 completion and the signed event for delivery together. The RA may report success before
 the event is sealed. Verifiers see the new certificate set once the TL seals it.
 
-The event carries the complete resulting `serverCerts` and `identityCerts` arrays, even
-when one is empty. Include any changes already committed to the other role and calculate
-`expiresAt` under §7.3. Preserve the DNS and metadata attestations, omitting any historical
+The event carries the complete resulting certificate sets for both roles. In V1, `serverCert`
+and `validServerCerts` identify the primary server certificate and list all server bindings
+with their `notAfter` dates. A registration with identity bindings includes the corresponding
+`identityCert` and `validIdentityCerts` fields. V2 uses
+`serverCerts` and can omit `identityCerts` for a server-only registration. V3 includes both
+arrays, even when one is empty. Retiring the final server binding requires V3.
+
+Include any changes already committed to the other role and calculate `expiresAt` under §7.3.
+Preserve the DNS and metadata attestations, omitting any historical
 TLSA entries from `dnsRecordsProvisioned`. Each remaining binding keeps its recorded
 certificate facts. The event timestamp alone cannot establish when the RA last verified
 domain control.
@@ -299,8 +305,10 @@ status evidence remains usable until its normal freshness or certificate-validit
 ### 7.3 Expiry
 
 For `AGENT_REGISTERED` and `AGENT_RENEWED`, the RA MUST calculate `expiresAt` from the
-certificates in the snapshot. Server Certificates are required at activation. Identity
-Certificates are optional. Take the latest `notAfter` in each nonempty role, then the
+certificates in the snapshot. A usable Server Certificate is required at activation and for
+continued eligibility. The identity role counts from the time an Identity Certificate is
+authorized until the last identity binding is explicitly retired, even if its certificate has
+expired. Take the latest `notAfter` in each nonempty role, then the
 earliest of those role expirations. Compare RFC 3339 instants in UTC. A certificate is
 valid through its `notAfter` instant (RFC 5280 §4.1.2.5).
 
