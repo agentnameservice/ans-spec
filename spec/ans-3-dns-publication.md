@@ -80,6 +80,16 @@ continue to follow the A, AAAA, or CNAME.
 | Connection hint (HTTPS RR) | `{agentHost}` | HTTPS | `ANS_TXT` | `1 . alpn=h2` service binding | No (CNAME at apex precludes it) |
 | Badge | `_ans-badge.{agentHost}` | TXT | family (every profile) | TL badge URL for verification (§6.3) | Yes |
 
+Registrations on one host can share individual DNS record values. On revocation, the RA
+MUST omit from `dnsRecordsToRemove` any value another ACTIVE or DEPRECATED registration
+on that host at that RA still uses, and any value it has asked a `PENDING_DNS`
+registration on the host to publish. For example, two registrations can announce the
+same SVCB value while publishing separate badge locators.
+
+Before deleting a listed ANS record value, the DNS owner MUST check whether another registration on
+the host uses it or needs it for activation, including registrations at other RAs. The
+owner removes the value only when no such registration needs it.
+
 **Optional DANE.** Operators with DNSSEC-signed zones are encouraged to publish TLSA records
 so clients can verify the Server Certificate at connection time
 ([ANS-6 §5.3](ans-6-agent-authentication.md#53-danetlsa-optional-both-tiers)).
@@ -92,9 +102,10 @@ let cached answers containing only the old record expire before serving the new 
 A `3 1 1` record pins the public key and survives same-key renewal.
 Operators retiring DANE can remove their records once callers no longer require them.
 
-When the last ACTIVE version for an `agentHost` is revoked, the AHP removes the ANS records
-listed in the RA's revocation response. The RA MUST omit TLSA from this list. If an older RA
-lists a TLSA record, the AHP MUST leave it in DNS during ANS cleanup.
+The RA MUST omit TLSA from `dnsRecordsToRemove`. If an older RA lists a TLSA record,
+the AHP MUST leave it in DNS during ANS cleanup.
+Retiring a certificate binding in ANS leaves the operator's TLSA records in place. A TLSA
+match alone cannot authorize a server certificate for the selected registration.
 
 ### 3.1 Discoverer fallback chain
 
@@ -108,13 +119,12 @@ in order when assembling that metadata, stopping at the first source that resolv
 2. Otherwise, use the metadata payload from the Transparency Log event the discoverer already
    consumed from the log's event stream.
 
-The ordering is normative.
+Discovery clients and catalogs MUST apply the same eligibility rules to both name forms.
+An absent software version is a valid property of a registration. Catalogs MUST preserve an
+established discovery identifier when the registration's display name, release, credentials or
+event schema change, including when they reconstruct their entries from signed history.
 
 ## 4. Activation validations
-
-DNS-side prerequisites for verification are: DNSSEC signature validity, record presence at expected
-labels, and (for versioned registrations) correct media-type routing. An ANS-3 implementation MUST
-publish DNS records at the correct labels with the correct TTL so verifiers can locate them.
 
 Before transitioning a registration from `PENDING_DNS` to `ACTIVE`, the RA runs a conformance check
 to verify the registrant has provisioned the announced records. The table below enumerates the
@@ -124,7 +134,7 @@ into `dnsRecordsProvisioned[]` for this registration.
 | Record type | Validation procedure | Success criterion | Failure handling |
 | --- | --- | --- | --- |
 | Discovery (the `_ans.{agentHost}` TXT for `ANS_TXT`, the `{agentHost}` SVCB for `ANS_DNSAID`, per §6) | RA performs a DNS lookup for each announced discovery record at its label | Each required discovery record resolves to the announced content | Registration stays in `PENDING_DNS`; the RA retries on schedule and the registrant reconciles by publishing the announced record |
-| Badge TXT | RA performs a DNS lookup for `_ans-badge.{agentHost}` | Record resolves to the announced URL | The badge is emitted `Required` (§6.3); a missing badge keeps the registration in `PENDING_DNS` until reconciled |
+| Badge TXT | RA performs a DNS lookup for `_ans-badge.{agentHost}` | The RRset contains the announced badge TXT value for this registration | The badge is emitted `Required` (§6.3); a missing badge keeps the registration in `PENDING_DNS` until reconciled |
 
 **DNSSEC result.** SVCB and HTTPS lookups carry the resolver's DNSSEC Authenticated-Data
 result into the sealed event as `dnsRecordsProvisioned[].dnssecVerified` — `true` when the
@@ -137,7 +147,7 @@ contradicts an announced ANS record blocks activation.
 | Actor | Initial registration tasks | Ongoing lifecycle tasks | Deregistration tasks |
 | --- | --- | --- | --- |
 | **AHP** | Owns domain, obtains DNS write credential, manages A/AAAA records. Provisions ANS records using content the RA generates | Autonomous DNS updates, monitors renewals, submits config changes | Submits deregistration request, revokes RA access |
-| **RA** | Generates ACME challenge, verifies record, generates permanent record content | Validates domain control on Server Certificate renewal and version registration under [ANS-1 §7](ans-1-registration.md#7-lifecycle-operations), including permitted ACME authorization reuse on renewal. Updates record content | Specifies records for deletion when last ACTIVE version is deregistered |
+| **RA** | Checks account-scoped domain proof under ANS-1 and provides the DNS records to publish | Checks proof for updates that require it under [ANS-1 §4.2.1](ans-1-registration.md#421-reusing-domain-proof) and supplies changed DNS values | Identifies record values that can be removed |
 | **DNS provider** | Hosts authorization endpoint, processes AHP's API requests to provision ANS records | Processes AHP's modification requests | Processes deletion requests from the AHP |
 
 A CNAME at the agent's FQDN blocks apex-level HTTPS and SVCB records (RFC 1034 §3.6.2) but does not
@@ -195,10 +205,17 @@ rules (§6.4), and activation checks (§4).
 ### 6.3 Family trust records
 
 Both profiles include one required TXT record at `_ans-badge.{agentHost}` when the registration
-has at least one endpoint. Its value is `v=ans-badge1; version=v{version}; url={badgeURL}`.
-The version has the same `v` prefix as the ANSName. The badge URL is the agent's Transparency Log
-endpoint (`{tlPublicBaseURL}/v1/agents/{agentId}`), or the agent's first endpoint URL if no
-public TL URL is configured.
+has endpoints. A versionless registration uses `v=ans-badge1; url={badgeURL}`. A versioned
+registration uses `v=ans-badge1; version=v{version}; url={badgeURL}`. The `v` field identifies
+the record format in both cases.
+
+The `url` field MUST point to the registration's badge on the Transparency Log. New
+registrations use `{tlPublicBaseURL}/v1/agents/{agentId}`. Existing registrations can
+keep an earlier URL format if it points to the same badge. Verifiers apply the trusted
+log checks in [ANS-6 §4.2](ans-6-agent-authentication.md#42-the-_ans-badge-record-and-trusted-tl-domains).
+
+The owner publishes the record before activation. The RA checks the TXT value during
+DNS verification (§4). The TL can serve the badge only after it seals `AGENT_REGISTERED`.
 
 ### 6.4 Composition: ordering, dedup, and the required-flag transition
 
@@ -223,10 +240,8 @@ The RA composes `dnsRecordsProvisioned[]` by walking the registry:
    sole-`ANS_DNSAID` registrations.
 
 **Validation.** Each `discoveryProfiles` element MUST be a valid `DiscoveryProfile`; an unrecognized
-value is rejected at the API boundary with `422 INVALID_DISCOVERY_PROFILE`. Duplicate elements are
-deduped (first occurrence wins) and an empty array normalizes to the default — the OpenAPI
-`minItems: 1` and `uniqueItems: true` are the canonical client contract, which the server normalizes
-rather than rejecting. The wired registry and the valid `DiscoveryProfile` enum MUST be identical;
+value is rejected at the API boundary with `422 INVALID_DISCOVERY_PROFILE`. Repeating a
+profile selects it once. An empty array selects the default. The wired registry and the valid `DiscoveryProfile` enum MUST be identical;
 the RA asserts this coherence at server start and refuses to start on drift.
 
 ## 7. DNS verification modes
@@ -306,7 +321,7 @@ A conformant ANS-3 implementation:
    RFC 9460 §14.3.1 Private Use `keyNNNNN` presentation form, never the named DNS-AID forms.
 6. Validates `discoveryProfiles` (`INVALID_DISCOVERY_PROFILE` on an unknown element) and asserts
    registry/enum coherence at server start.
-7. Honors the per-version TTL parameter from operator policy.
+7. Honors the registration TTL from operator policy.
 8. Operates in lookup-mode for any deployment exposed to external verifiers; declares noop-bypass
    mode explicitly when used.
 9. Publishes records in public DNS, queryable by any third party.
@@ -375,4 +390,4 @@ _ans-badge.ai-agent.acmecorp.com. 3600 IN TXT  "v=ans-badge1; version=v2.1.0; ur
 
 - With `["ANS_DNSAID", "ANS_TXT"]`, both families' discovery records coexist; the `_ans` TXT rows carry the required signal and the SVCB rows are `Required=false` (§6.4).
 - The composed canonical order sealed into `dnsRecordsProvisioned[]` is `[_ans TXT×N, HTTPS, SVCB×N, badge]`.
-- When v2.1.0 is revoked, the RA's revocation response lists the v2.1.0 `_ans`, SVCB, and `_ans-badge` records to delete.
+- When the v2.1.0 registration is revoked, its badge locator can be removed. Shared values stay in DNS while another registration uses them or needs them for activation.

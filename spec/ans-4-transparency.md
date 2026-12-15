@@ -20,7 +20,8 @@ ANS-4 specifies:
 - Receipt distribution: live retrieval.
 - Optional checkpoint anchoring to the Hedera Consensus Service per HCS-14 and HCS-27 (§7).
 
-ANS-4 is **deployment-optional**. Single-tenant deployments with no cross-organizational trust MAY skip it.
+Every agent registration requires a TL seal before activation
+([ANS-1 §4.3](ans-1-registration.md#43-step-3--verify-dns-activation)).
 
 ANS-4 does **not** specify:
 
@@ -46,8 +47,9 @@ ANS-4 does **not** specify:
 | Algorithms | ES256 (ECDSA P-256/SHA-256) | Every TL-produced signature — checkpoint, attestation, receipt, status token — and every producer key is ES256. The JWS layer additionally recognizes RS256 for interoperability (verified if presented, never emitted) and EdDSA on the ANS-0 identity-proof surface |
 | Leaf hash | [RFC 6962 §2.1](https://www.rfc-editor.org/rfc/rfc6962) | `SHA-256(0x00 ‖ JCS(envelope))` over the **fully signed envelope** — including the TL's outer attestation signature. This is the leaf Tessera appends and the hash an offline verifier recomputes when walking an inclusion proof |
 
-JWS protected headers: `alg` and `kid` are REQUIRED on every signature; `typ`, `timestamp` (unix
-seconds at signing), and `raid` (RA instance identifier, producer signatures only) are OPTIONAL.
+Every JWS protected header requires `alg` and `kid`. A producer signature also requires
+`raid`, the runtime identifier of the signing RA instance (§6). The `typ` and `timestamp`
+(Unix seconds at signing) headers are optional.
 
 **TL signing-key topology.** One ECDSA P-256 key drives every outbound TL signature: the C2SP
 checkpoint's primary signature line, the JWS additional-signer line on the same checkpoint, the
@@ -78,6 +80,72 @@ includes every event on the object's stream with its proof. The TL also serves a
 and, for agents, a status token (§5.2).
 
 Bulk reads are the checkpoint endpoints plus the static C2SP tile surface (§5.2): consumers that want the whole log walk the tiles; there is no separate paginated range API.
+
+### 4.1 Agent event formats
+
+The V2 registration management API can publish V3 agent events. In the TL HTTP API a producer
+submits a V3 event to `POST /v3/internal/agents/event`. The log labels the sealed envelope
+`schemaVersion: "V3"`. Its `payload` conforms to the [V3 agent schema](../api/tl-response-schema-v3.json).
+The same public badge and audit URLs can return entries of different versions. Readers MUST select
+the format of each entry before interpreting its fields. A reader that cannot interpret the format
+MUST NOT use the entry to authorize a peer.
+
+For V1 entries, DNS records are keyed by name and each certificate role has a single
+certificate field with an optional rotation list. V2 uses arrays for DNS records and for
+each certificate role. Historical entries can omit fields required at activation today.
+A TL serves these entries as signed, and an exact retry returns the original entry.
+
+The V3 schema describes what a signed entry can carry. ANS-1 and ANS-2 determine which names
+and credentials a Registration Authority may admit. The TL MUST check that the event's
+`ansName` agrees with its host and registration version, when present, and that later events
+preserve the registration's ID, host and assigned name. Within one TL, an agent ID on a
+badge or status token MUST identify a single registration. A later event for that
+registration may come from a different enrolled instance (§6), including its first V3 event.
+
+The RA applies the [name assignment rules in ANS-2 §2.3](ans-2-versioned-naming.md#23-coexistence).
+It may assign a previously activated versionless name to a new ID only after the log seals
+`AGENT_REVOKED` for the registration that held it. The earlier entries remain readable
+under the earlier ID.
+
+Each V3 agent event other than revocation carries the complete current attestation and
+expiry. For a new `AGENT_RENEWED`, the TL MUST require `renewalStatus: SUCCESS` before
+accepting the snapshot as current (§5.2). When a V3 snapshot carries forward an existing
+certificate, it preserves the recorded type, including `X509-DV-CLIENT` for a legacy
+Identity Certificate. A certificate change preserves the registration's deprecation.
+
+A retirement-only renewal may omit `domainValidation` when the original method was never
+recorded. Before sealing it, the TL MUST compare it with the preceding eligible certificate
+snapshot for the same registration. At least one binding must be removed. Every remaining
+leaf must already be authorized in the same role and retain its recorded certificate facts.
+The new snapshot omits any TLSA records from the earlier evidence, as required by
+[ANS-3 §3](ans-3-dns-publication.md#3-record-set-and-child-label-structure). It must preserve
+all other attestations and calculate `expiresAt` under [ANS-1 §7.3](ans-1-registration.md#73-expiry).
+If the published history cannot establish those conditions or already records a validation
+method, the TL MUST reject the omission.
+An addition or replacement requires a recorded method even when the number of leaves falls.
+
+**Moving a registration to V3.** After adopting V3, an RA MUST sign every new agent
+lifecycle event in V3. This includes activation of a registration already pending at
+adoption. An existing registration moves to V3 when its next new event seals. Reading
+its badge, issuing a status token or repeating a completed operation creates no event.
+
+The RA builds the snapshot from its records, the signed history and evidence established
+by the operation. For operations requiring domain proof, the RA can reuse only a proof that
+qualifies under [ANS-1 §4.2.1](ans-1-registration.md#421-reusing-domain-proof).
+A retirement alone can proceed under the rule above.
+If required evidence is unavailable, the RA MUST identify what is missing and leave the
+change uncommitted. Current evidence remains subject to its usual expiry and status rules.
+Revocation requires neither a certificate snapshot nor a new domain challenge.
+
+The RA delivers events signed before adoption on their original routes with their original
+bytes and signatures. It resolves pending submissions in order before publishing a later
+change, except that terminal revocation supersedes unsealed renewals. If an acknowledgement
+is lost, the RA retries the original submission. If the TL confirms rejection without
+sealing and the change still applies, the RA signs the corrected event in V3.
+
+Once the first V3 event seals for a registration, the TL MUST reject any new V1 or V2 leaf
+for that registration. An exact retry of a sealed event still returns its original result
+(§4). Earlier entries, signatures and receipts remain verifiable in their original form.
 
 ## 5. Public verification API
 
@@ -155,7 +223,7 @@ committed state. The TL checks the event format and the certificate groups requi
 registration. Once sealed, the snapshot replaces the preceding certificate evidence in full.
 
 For an already-sealed renewal, `SUCCESS` and a complete snapshot establish eligibility.
-If `renewalStatus` is absent, the TL MAY use a complete snapshot only when it can establish
+If a historical V1 or V2 renewal omits `renewalStatus`, the TL MAY use a complete snapshot only when it can establish
 that the authenticated producer issued `AGENT_RENEWED` only on successful completion at the
 time. Incomplete snapshots and renewals marked `PENDING` or `FAILED` are ineligible.
 The badge MUST skip ineligible renewals and serve the preceding eligible envelope with its own
@@ -164,24 +232,36 @@ snapshot exists, the TL MUST NOT serve current certificate evidence or issue a s
 The audit history preserves every original envelope, including skipped renewals. Its inclusion
 proof identifies the original leaf once a checkpoint covers it.
 
+In a V3 snapshot, an imported Identity Certificate has type `X509-EXTERNAL`.
+Its `issuerRevocationStatus` records the issuer information available at admission
+(`good` or `unknown`). A known revoked leaf fails admission. For a newly admitted
+Identity Certificate, `sharedKey` records whether another registration at this RA
+already authorized the same public key for that account at admission. These fields describe
+that admission decision. Subsequent changes to other registrations do not alter it.
+Older bindings carried forward retain their recorded facts. The token carries the
+fingerprint and type in the role-specific array defined by ANS-6.
+
 After `AGENT_REVOKED` seals, the TL MUST report `REVOKED`. For an active or deprecated
-registration, it MUST report `EXPIRED` once the read time is later than the selected snapshot's
+registration with a server binding, it MUST report `EXPIRED` once the read time is later than the selected snapshot's
 `expiresAt` ([ANS-1 §7.3](ans-1-registration.md#73-expiry)). Through that instant, a deprecated
 registration reports `DEPRECATED`. An active registration reports `WARNING` within the warning
 window and `ACTIVE` before it. A deprecation event without a certificate snapshot leaves the
-preceding eligible snapshot in effect.
+preceding eligible snapshot in effect. As soon as a V3 snapshot with an empty `serverCerts`
+array seals, the TL MUST report `EXPIRED` for an unrevoked registration. An empty identity
+set authorizes no caller certificate.
 
 When issuing a status token, the TL MUST take both certificate lists from the same snapshot as
-the badge. Use the V2 arrays or the V1 `valid*Certs` arrays (falling back to the corresponding
+the badge. Use the V2 or V3 arrays, or the V1 `valid*Certs` arrays (falling back to the corresponding
 singleton for a historical V1 event without that array). Include all still-valid overlap
 fingerprints and exclude expired entries using their attested `notAfter` where available.
 The badge retains those dates in its signed payload. The token's `exp` MUST be no later than
 the earliest of `iat` plus the configured token lifetime, the snapshot's `expiresAt`, and any
 included certificate's known `notAfter`.
 
-The status-token endpoint MUST return HTTP 410 for `EXPIRED` or `REVOKED`. Token issuance
-resumes when a sealed renewal restores all required certificate groups on an `ACTIVE` RA
-registration. Revocation is permanent for that registration.
+The status-token endpoint MUST return HTTP 410 with `Cache-Control: no-store` for
+`EXPIRED` or `REVOKED`. A sealed replacement that restores every required certificate
+group on an unrevoked registration can restore token issuance. Revocation is permanent.
+The owner's domain-proof reuse deadline has no effect on public status or token lifetime.
 
 **Checkpoints and tiles.** The raw checkpoint at `GET /checkpoint` is a C2SP signed note. Its
 primary signature line carries `<4-byte keyhash> ‖ <ASN.1 DER ECDSA signature over SHA-256(note
@@ -231,14 +311,22 @@ offline-evidence hop); only the ingest lane (§6) requires the producer credenti
 
 ## 6. Producer authentication
 
-The TL MUST verify that each event came from an authorized RA instance before sealing it. Every submitted event carries a detached-JWS producer signature in the `X-Signature` header; the TL resolves the `(raid, kid)` pair from the signature's protected header against its producer-key registry and rejects an unknown, expired, or revoked key.
+Each time an RA instance starts, it MUST use a unique `raId` for that run. The instance
+uses that ID across the registrations it handles. One RA may operate several instances
+at once. The instance authenticates to the TL using the log operator's chosen method
+and enrolls its `raId` and public signing key. Rotating the signing key changes the `kid`
+while the running instance keeps its `raId`.
 
-Producer-key registration:
+Every submission carries a detached JWS in `X-Signature`. The TL MUST verify the signature
+using the enrolled key for the protected `(raid, kid)` pair and reject an unknown,
+expired or revoked key. When the event carries a `raId`, it MUST match the protected
+`raid`. The TL then applies the event and lifecycle rules in §4. The operator may impose
+additional restrictions on submissions.
 
-1. The operator generates the producer key pair under the RA's key manager; the private key never leaves the RA instance.
-2. The operator registers the public key with the TL (`POST /internal/v1/producer-keys`, admin-gated), supplying the client-chosen `key_id`, the `ra_id`, `public_key_pem` (SPKI), `algorithm` (`ES256`), and the required `valid_from` and `expires_at` window (`valid_from` must precede `expires_at`). A duplicate `key_id` is rejected (409). Bootstrap seeding via configuration is equivalent.
-3. The TL stores the key under `(ra_id, key_id)` and returns the `key_id`, `status`, and a `fingerprint` of the registered key.
-4. The RA carries the `kid` and `raid` in the protected header of every statement signature.
+The TL's producer-key API accepts the instance identifier, chosen key ID, ES256 public key
+and validity window at `POST /internal/v1/producer-keys`. The private key stays with the RA.
+The TL returns the registered key's ID, status and fingerprint. A duplicate key ID returns
+`409`. An operator can also provision the enrollment for the instance.
 
 Rotation uses an overlap window: new keys are registered with future `valid_from` dates; both old and new
 remain active during the transition. Expiry and revocation both gate **new** ingest — an expired or revoked
@@ -246,10 +334,9 @@ key can no longer sign events the TL will accept. Already-sealed events are unaf
 append-only, and verifiers check the TL's own attestations, receipts, and checkpoints against `/root-keys`,
 never producer keys.
 
-Agent and identity events ride the **same** producer lane (the same producer-key registry and
-signature check) through **separate** ingest routes: `POST /v1/internal/agents/event` and `POST
-/v2/internal/agents/event` for the agent event families and `POST /v1/internal/identities/event`
-for the identity event family. The TL rejects a cross-lane body — an `IDENTITY_*` payload on an
+All agent event formats use the same producer authentication. The agent routes are
+`/v1/internal/agents/event`, `/v2/internal/agents/event`, and `/v3/internal/agents/event`.
+Verified Identity events use `/v1/internal/identities/event` and retain their V2 format. The TL rejects a cross-lane body — an `IDENTITY_*` payload on an
 agent route, or an `AGENT_*` payload on the identity route — with `422 INVALID_EVENT`, so the two
 object types never interleave at ingest.
 
