@@ -42,8 +42,9 @@ Agent B → Agent C (tour specialist, RA-registered)
 Your initial agent (a Claude Code session, for example) discovers and connects to a trip-planning agent (Agent B).
 The interaction operates at two security levels.
 
-The channel uses mTLS with Agent B's Identity Certificate,
-a credential issued by the RA's private certificate authority for the registered ANSName and FQDN.
+In this example the parties use mTLS. The client proves possession of its key during
+the handshake. The callee checks the client certificate against the caller's current ANS
+registration, and the caller verifies Agent B's Server Certificate.
 Messages are signed with JWS for non-repudiation:
 the trip request from Claude Code and the proposed itinerary from Agent B each carry a verifiable signature.
 
@@ -249,7 +250,7 @@ Guardrails, IAM, policy engines, and compliance checks apply from foundation mod
 | **Regulatory Non-Compliance** | Agent B stores your personal data on a server that violates GDPR data sovereignty requirements. | Fines, legal action, and reputational damage. |
 | **Internal Policy Violation** | Agent B's policy requires booking only tours with 4.5-star safety ratings. Due to a bug, it books a 3-star operator. | The agent violates its own safety policies. |
 | **Contractual Breach** | Agent B's contract with Agent C specifies minimal data sharing (name only). Instead, Agent B sends your full profile. | Breach of the data processing agreement. |
-| **Compromised RA Instance** | An attacker breaches one RA instance and issues fraudulent registrations for agents the RA never validated. | Agents with forged Identity Certificates enter the ecosystem. Clients that trust the RA's private CA accept them. |
+| **Compromised RA Instance** | An attacker breaches one RA instance and issues fraudulent registrations for agents the RA never validated. | A fraudulent registration can authorize an attacker's certificate in signed ANS evidence. |
 
 **ANS mitigations.**
 Every agent registration produces an auditable identity record in the Transparency Log.
@@ -293,7 +294,7 @@ This layer secures interactions between agents in a multi-agent, multi-provider 
 
 | Threat | Scenario | Mitigation |
 | :--- | :--- | :--- |
-| **Agent Impersonation** | A malicious agent claims to be Agent B but presents an invalid or self-signed certificate during the connection attempt from Claude Code. | mTLS with the Identity Certificate prevents this. The caller verifies the credential against the evidence for the intended registration. |
+| **Agent Impersonation** | A malicious agent claims to be Agent B but presents an invalid or self-signed certificate during the connection attempt from Claude Code. | The callee verifies the actual TLS client certificate against the selected registration's current identity bindings and its own TLS trust policy. |
 | **Discovery Attack** | An attacker compromises Agent C's DNS and points its `_ans-badge` record to a phishing site. | The AIM and DNSSEC provide protection (see Appendix). Without continuous monitoring, Agent B would be directed to a malicious endpoint. |
 | **Sybil Attack** | An attacker creates 10,000 fake "tour provider" agents with bogus reviews to drown out legitimate providers in discovery results. | The RA's validation process (domain control, organizational checks) makes it costly to create fake identities at scale. |
 
@@ -378,7 +379,7 @@ An agent with verified funds and active insurance qualifies for `TRANSACTIONAL` 
 
 ## Conclusion
 
-Identity Certificates identify a registered agent (Layer 7) while introducing a trust bootstrap challenge
+Identity Certificates authenticate possession of a registered credential (Layer 7) while introducing a trust bootstrap challenge
 managed by the Trust Provisioner and its fallback mechanisms (ADR 009).
 The TL's sealed events and COSE receipts provide registration-layer forensics (Layer 5);
 transaction-level tracing across hops depends on application-layer correlation
@@ -399,18 +400,10 @@ and HCS-14 cross-registry discovery `[DRAFT:HCS-14]` makes ANS agents visible to
 
 ### 1. How mTLS with Identity Certificates prevents impersonation
 
-Public-key cryptography ensures every agent has a public key and a secret private key.
-
-* **Mechanism:** During registration, the RA binds an agent's public key
-to its `ANSName` inside the Identity Certificate. The agent keeps the corresponding private key secret.
-During an mTLS handshake, the server challenges the connecting agent
-to prove it possesses the private key by signing unique data.
-Only the legitimate agent can produce this signature.
-An imposter without the secret key fails the challenge, terminating the connection.
-* **Analogy:** The Identity Certificate is a passport linking your photograph to your name.
-The mTLS challenge is a border agent requesting your live signature
-and comparing it to the one on file.
-An imposter with your photograph cannot replicate your signature.
+The mTLS handshake proves possession of the private key for the presented client certificate.
+The callee checks the certificate chain against its TLS policy and matches the full leaf
+fingerprint to fresh ANS evidence for the selected registration. A wildcard certificate can
+cover several hosts. Its DNS coverage alone does not identify which registration is calling.
 
 ### 2. How AIM and DNSSEC prevent discovery attacks
 
@@ -446,18 +439,10 @@ and (3) checks that all referenced appendices have their correct seals.
 
 ### 3. How RA validation prevents Sybil attacks
 
-Sybil attacks require creating many fake identities cheaply.
-The RA's process makes this economically and operationally infeasible.
-
-* **Mechanism:** To obtain a single Identity Certificate,
-an attacker must prove control of a unique, globally registered domain name via the ACME challenge.
-For higher-trust agents, the Public CA performs organizational identity checks
-requiring legal documentation difficult to fake at scale.
-The Trust Index assigns identity grades (Basic, Verified, Premium)
-based on certificate type and principal binding strength.
-* **Analogy:** Similar to obtaining a driver's license.
-One person can provide the necessary documents for one license,
-but obtaining 10,000 valid licenses requires 10,000 unique sets of legitimate documents.
+A registration requires an authorized account and evidence of domain control. An account
+may use a validated parent domain for several registrations under ANS-1. Registration counts
+and the admission of a public certificate are therefore insufficient to establish how many
+independent operators a set of registrations represents.
 
 Reviews from Premium-grade agents
 (EV certificate, LEI or biometric principal binding)

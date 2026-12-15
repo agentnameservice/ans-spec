@@ -104,6 +104,8 @@ Operators retiring DANE can remove their records once callers no longer require 
 
 The RA MUST omit TLSA from `dnsRecordsToRemove`. If an older RA lists a TLSA record,
 the AHP MUST leave it in DNS during ANS cleanup.
+Retiring a certificate binding in ANS leaves the operator's TLSA records in place. A TLSA
+match alone cannot authorize a server certificate for the selected registration.
 
 ### 3.1 Discoverer fallback chain
 
@@ -145,7 +147,7 @@ contradicts an announced ANS record blocks activation.
 | Actor | Initial registration tasks | Ongoing lifecycle tasks | Deregistration tasks |
 | --- | --- | --- | --- |
 | **AHP** | Owns domain, obtains DNS write credential, manages A/AAAA records. Provisions ANS records using content the RA generates | Autonomous DNS updates, monitors renewals, submits config changes | Submits deregistration request, revokes RA access |
-| **RA** | Generates ACME challenge, verifies record, generates permanent record content | Validates domain control for registration and Server Certificate renewal under [ANS-1 §7](ans-1-registration.md#7-lifecycle-operations) and supplies updated record content | Identifies record values that can be removed |
+| **RA** | Checks account-scoped domain proof under ANS-1 and provides the DNS records to publish | Checks proof for updates that require it under [ANS-1 §4.2.1](ans-1-registration.md#421-reusing-domain-proof) and supplies changed DNS values | Identifies record values that can be removed |
 | **DNS provider** | Hosts authorization endpoint, processes AHP's API requests to provision ANS records | Processes AHP's modification requests | Processes deletion requests from the AHP |
 
 A CNAME at the agent's FQDN blocks apex-level HTTPS and SVCB records (RFC 1034 §3.6.2) but does not

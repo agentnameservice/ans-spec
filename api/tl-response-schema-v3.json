@@ -143,8 +143,8 @@
             "eventType": {"type": "string", "enum": ["AGENT_RENEWED"]},
             "renewalStatus": {"type": "string", "enum": ["SUCCESS"]},
             "attestations": {
-              "required": ["domainValidation", "dnsRecordsProvisioned", "serverCerts", "identityCerts"],
-              "properties": {"serverCerts": {"type": "array", "minItems": 1}}
+              "description": "A retirement may omit the domain validation method only if it was never recorded. The TL checks the prior published certificate sets to confirm that the change only removes bindings (ANS-4 §4.1).",
+              "required": ["dnsRecordsProvisioned", "serverCerts", "identityCerts"]
             }
           },
           "required": ["attestations", "expiresAt", "renewalStatus"]

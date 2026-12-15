@@ -258,9 +258,14 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '410':
           description: |
-            The badge reports EXPIRED or REVOKED. For EXPIRED, token issuance
-            resumes if a sealed renewal restores every required certificate
-            group on an ACTIVE registration. REVOKED is terminal.
+            No token is issued while the registration is EXPIRED or REVOKED.
+            A fresh badge distinguishes the two. After expiry, token issuance can
+            resume once a sealed renewal restores every required certificate group.
+            Registration revocation is permanent.
+          headers:
+            Cache-Control:
+              description: Prevent caching a denial that can end after certificate recovery.
+              schema: { type: string, enum: [no-store] }
           content:
             application/problem+json:
               schema:

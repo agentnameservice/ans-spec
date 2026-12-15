@@ -133,15 +133,17 @@ It rejects a submission whose protected `raid` names `id-B` but whose body names
 
 ## A.5 A registration's first V3 event
 
-An owner asks to rotate the Identity Certificate on a V2 registration. The RA has
-the complete certificate records, but neither its records nor the signed history say
-how the owner proved control of the host. The owner completes a DNS-01 challenge.
-The RA records `ACME-DNS-01` and signs the renewal in V3 with both certificate sets.
+An owner asks to add an imported Identity Certificate to a V2 registration. The RA
+has no eligible domain proof and returns `409 DOMAIN_VALIDATION_REQUIRED`. The owner
+completes a DNS-01 challenge and retries the addition. The RA records `ACME-DNS-01`
+and signs a V3 renewal with the imported leaf and the complete certificate sets.
 Once the event seals, the badge serves it under the same registration ID.
 
-If the challenge fails, the RA leaves the rotation uncommitted. The existing
-certificates keep their original expiry. If the owner chooses to revoke instead,
-the RA can sign the revocation in V3 immediately.
+If the challenge fails, the RA leaves the addition uncommitted. The owner can still
+retire a binding when the log can verify the removal against the prior snapshot
+([ANS-1 A.7](ans-1-examples.md#a7-certificate-retirement-with-no-recorded-domain-validation-method)).
+That retirement can be the registration's first V3 event. If the owner revokes the
+registration instead, the RA can sign the V3 revocation even with a renewal pending.
 
 A pending registration may already have a signed V2 activation when the RA adopts V3.
 The RA submits that activation on the V2 route, even if this is its first delivery.

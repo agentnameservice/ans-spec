@@ -67,3 +67,31 @@ class V3RenewalTest(unittest.TestCase):
             with self.subTest(status=status):
                 self.event["renewalStatus"] = status
                 self.assertFalse(EVENT.is_valid(self.event))
+
+    def test_retire_only_identity_without_recorded_method(self):
+        attestations = self.event["attestations"]
+        del attestations["domainValidation"]
+        attestations["identityCerts"] = []
+        EVENT.validate(self.event)
+
+    def test_retire_last_server_without_recorded_method(self):
+        attestations = self.event["attestations"]
+        del attestations["domainValidation"]
+        attestations["serverCerts"] = []
+        self.event["expiresAt"] = self.event["timestamp"]
+        EVENT.validate(self.event)
+
+    def test_retirement_with_an_unknown_method_value(self):
+        attestations = self.event["attestations"]
+        attestations["identityCerts"] = []
+        attestations["domainValidation"] = "unknown"
+        self.assertFalse(EVENT.is_valid(self.event))
+
+    def test_method_still_required_for_registration_update_and_deprecation(self):
+        del self.event["attestations"]["domainValidation"]
+        del self.event["renewalStatus"]
+        self.event["attestations"]["identityCerts"] = []
+        for event_type in ("AGENT_REGISTERED", "AGENT_UPDATED", "AGENT_DEPRECATED"):
+            with self.subTest(event_type=event_type):
+                self.event["eventType"] = event_type
+                self.assertFalse(EVENT.is_valid(self.event))

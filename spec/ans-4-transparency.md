@@ -113,14 +113,26 @@ accepting the snapshot as current (§5.2). When a V3 snapshot carries forward an
 certificate, it preserves the recorded type, including `X509-DV-CLIENT` for a legacy
 Identity Certificate. A certificate change preserves the registration's deprecation.
 
+A retirement-only renewal may omit `domainValidation` when the original method was never
+recorded. Before sealing it, the TL MUST compare it with the preceding eligible certificate
+snapshot for the same registration. At least one binding must be removed. Every remaining
+leaf must already be authorized in the same role and retain its recorded certificate facts.
+The new snapshot omits any TLSA records from the earlier evidence, as required by
+[ANS-3 §3](ans-3-dns-publication.md#3-record-set-and-child-label-structure). It must preserve
+all other attestations and calculate `expiresAt` under [ANS-1 §7.3](ans-1-registration.md#73-expiry).
+If the published history cannot establish those conditions or already records a validation
+method, the TL MUST reject the omission.
+An addition or replacement requires a recorded method even when the number of leaves falls.
+
 **Moving a registration to V3.** After adopting V3, an RA MUST sign every new agent
 lifecycle event in V3. This includes activation of a registration already pending at
 adoption. An existing registration moves to V3 when its next new event seals. Reading
 its badge, issuing a status token or repeating a completed operation creates no event.
 
 The RA builds the snapshot from its records, the signed history and evidence established
-by the operation. [ANS-1 §4.2.1](ans-1-registration.md#421-completing-domain-proof-for-a-first-v3-event)
-defines how to obtain a required domain-validation method if it is missing.
+by the operation. For operations requiring domain proof, the RA can reuse only a proof that
+qualifies under [ANS-1 §4.2.1](ans-1-registration.md#421-reusing-domain-proof).
+A retirement alone can proceed under the rule above.
 If required evidence is unavailable, the RA MUST identify what is missing and leave the
 change uncommitted. Current evidence remains subject to its usual expiry and status rules.
 Revocation requires neither a certificate snapshot nor a new domain challenge.
@@ -220,12 +232,23 @@ snapshot exists, the TL MUST NOT serve current certificate evidence or issue a s
 The audit history preserves every original envelope, including skipped renewals. Its inclusion
 proof identifies the original leaf once a checkpoint covers it.
 
+In a V3 snapshot, an imported Identity Certificate has type `X509-EXTERNAL`.
+Its `issuerRevocationStatus` records the issuer information available at admission
+(`good` or `unknown`). A known revoked leaf fails admission. For a newly admitted
+Identity Certificate, `sharedKey` records whether another registration at this RA
+already authorized the same public key for that account at admission. These fields describe
+that admission decision. Subsequent changes to other registrations do not alter it.
+Older bindings carried forward retain their recorded facts. The token carries the
+fingerprint and type in the role-specific array defined by ANS-6.
+
 After `AGENT_REVOKED` seals, the TL MUST report `REVOKED`. For an active or deprecated
-registration, it MUST report `EXPIRED` once the read time is later than the selected snapshot's
+registration with a server binding, it MUST report `EXPIRED` once the read time is later than the selected snapshot's
 `expiresAt` ([ANS-1 §7.3](ans-1-registration.md#73-expiry)). Through that instant, a deprecated
 registration reports `DEPRECATED`. An active registration reports `WARNING` within the warning
 window and `ACTIVE` before it. A deprecation event without a certificate snapshot leaves the
-preceding eligible snapshot in effect.
+preceding eligible snapshot in effect. As soon as a V3 snapshot with an empty `serverCerts`
+array seals, the TL MUST report `EXPIRED` for an unrevoked registration. An empty identity
+set authorizes no caller certificate.
 
 When issuing a status token, the TL MUST take both certificate lists from the same snapshot as
 the badge. Use the V2 or V3 arrays, or the V1 `valid*Certs` arrays (falling back to the corresponding
@@ -235,9 +258,10 @@ The badge retains those dates in its signed payload. The token's `exp` MUST be n
 the earliest of `iat` plus the configured token lifetime, the snapshot's `expiresAt`, and any
 included certificate's known `notAfter`.
 
-The status-token endpoint MUST return HTTP 410 for `EXPIRED` or `REVOKED`. Token issuance
-resumes when a sealed renewal restores all required certificate groups on an `ACTIVE` RA
-registration. Revocation is permanent for that registration.
+The status-token endpoint MUST return HTTP 410 with `Cache-Control: no-store` for
+`EXPIRED` or `REVOKED`. A sealed replacement that restores every required certificate
+group on an unrevoked registration can restore token issuance. Revocation is permanent.
+The owner's domain-proof reuse deadline has no effect on public status or token lifetime.
 
 **Checkpoints and tiles.** The raw checkpoint at `GET /checkpoint` is a C2SP signed note. Its
 primary signature line carries `<4-byte keyhash> ‖ <ASN.1 DER ECDSA signature over SHA-256(note
