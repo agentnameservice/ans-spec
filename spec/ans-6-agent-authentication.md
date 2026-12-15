@@ -124,26 +124,23 @@ fingerprint arrays (§7.5), and its whole point is a request path free of per-re
 
 ### 4.1 Badge
 
-`GET /v1/agents/{agentId}` on the TL returns the sealed event selected under
+`GET /v1/agents/{agentId}` returns the sealed event selected under
 [ANS-4 §5.2](ans-4-transparency.md#52-receipts-status-tokens-checkpoints), the TL's signature
-over the payload, and a `status` computed at query time. The badge includes a Merkle inclusion
-proof (`merkleProof`) once a checkpoint covers that event. A V2 agent event carries `ansId`,
-`ansName`, and `agent`. When present, V2 certificate lists are arrays under `attestations`.
-A worked response lives at [ANS-4 example
-A.2](examples/ans-4-examples.md#a2-tl-badge-response); the machine-readable schema is
-[`api/tl-response-schema-v2.json`](../api/tl-response-schema-v2.json).
+over its payload, and the status at query time. The badge includes a Merkle inclusion proof
+(`merkleProof`) once a checkpoint covers that event.
 
-The paths below use V2. For a V1 badge, read the corresponding `validServerCerts[]` and
-`validIdentityCerts[]` arrays, using the singleton for a group if its array is absent.
-Sealed events can carry either `v1.0.0` or `1.0.0` in `agent.version`. Verify the signed
-payload with the version spelling it contains.
+Read the event according to its `schemaVersion`. The paths below apply to V2 and V3. A V3
+event omits `agent.version` when the assigned name is versionless. For a V1 badge, use the
+`validServerCerts[]` and `validIdentityCerts[]` arrays, falling back to the corresponding
+singleton when its array is absent. Historical V1 and V2 events can carry either `v1.0.0` or
+`1.0.0`. Verify the payload with the spelling it was signed with.
 
 | Value | Path |
 | --- | --- |
 | Status | `.status` |
 | ANSName | `.payload.producer.event.ansName` |
 | Agent host | `.payload.producer.event.agent.host` |
-| Agent version | `.payload.producer.event.agent.version` |
+| Version in the assigned name, when present | `.payload.producer.event.agent.version` |
 | Server Certificate fingerprints | `.payload.producer.event.attestations.serverCerts[].fingerprint` |
 | Identity Certificate fingerprints | `.payload.producer.event.attestations.identityCerts[].fingerprint` |
 | Event type | `.payload.producer.event.eventType` |
@@ -158,7 +155,7 @@ Status values and their connection semantics:
 | --- | --- | --- |
 | `ACTIVE` | Registered and in good standing | Yes |
 | `WARNING` | A required certificate group approaches its latest expiry (TL warning window) | Yes |
-| `DEPRECATED` | The AHP has marked this version for retirement | Yes, with a migration signal |
+| `DEPRECATED` | Move to another registration when possible ([ANS-1 §6.3](ans-1-registration.md#63-agent_renewed)) | Yes |
 | `EXPIRED` | A required certificate group has lapsed | No |
 | `REVOKED` | Registration explicitly revoked (terminal) | No |
 
@@ -175,11 +172,10 @@ record by every discovery profile ([ANS-3 §6.3](ans-3-dns-publication.md#63-fam
 _ans-badge.agent.example.com. IN TXT "v=ans-badge1; version=v1.0.0; url=https://transparency-log.example.com/v1/agents/7a4b2e91-83f6-4c12-9d58-bf1e6a3c9d07"
 ```
 
-To parse: split on `;`, trim whitespace, read `v` (format tag, `ans-badge1`), `version` (the
-registration's semver, `v`-prefixed, matching the ANSName's version segment), and `url` (the TL
-badge endpoint). Multiple records coexist during version changes; the `version` field selects the
-right one without fetching every badge (§8.1). Absence of the record under `_ans-badge` means the
-host is not a registered ANS agent.
+Read the semicolon-delimited fields, trimming surrounding whitespace. Require `v=ans-badge1`
+and the registration's badge URL. A `version` field selects the name with that exact version
+prefix. Its absence selects `ans://{agentHost}`. An empty or malformed version is invalid.
+The URL locates evidence that the verifier must check against the intended registration (§8.1).
 
 This bootstrap is **discovery-profile-agnostic**. `_ans-badge` is a family trust record: the
 default [`ANS_DNSAID`](discovery-profiles/ans-dnsaid.md) profile (one SVCB row per endpoint at the
@@ -187,7 +183,7 @@ bare FQDN, RFC 9460) and the [`ANS_TXT`](discovery-profiles/ans-txt.md) profile 
 both emit it unchanged. How the caller discovered the endpoint in the first place — the SVCB
 SvcParams or the `_ans` TXT rows — is [ANS-3 §6](ans-3-dns-publication.md#6-discovery-profiles)'s
 concern and carries no authentication weight of its own: the discovery hints corroborate
-verification where noted below (§4.4 card digests, §5.3 port selection, §8.1 version selection)
+verification where noted below (§4.4 card digests, §5.3 port selection, §8.1 registration selection)
 but never substitute for the badge, receipt, or status token.
 
 **Before fetching any badge URL, the verifier MUST confirm the URL's host is a TL the verifier
@@ -272,9 +268,11 @@ Input: receiptBytes, trusted key set (from /root-keys)
 ```
 
 A receipt never goes stale — the tree is append-only, so a valid inclusion proof is valid
-forever. A receipt for a since-revoked agent or a historical `AGENT_RENEWED` whose success is
-unconfirmed still verifies. Use the current badge or status token to check liveness and
-which certificates the registration covers (§11.2).
+forever. A receipt for a revoked agent or an unsuccessful historical renewal still verifies.
+Use the current badge or status token to check liveness and the authorized certificates (§11.2).
+When a verifier uses a receipt with a status token, both MUST verify under the same trusted TL.
+The receipt event's `ansId` MUST match the token's `agentId`. Compare the full `ansName`,
+including any version prefix, with DNS labels compared case-insensitively. Reject a mismatch.
 
 ### 4.4 Status token
 
@@ -406,7 +404,7 @@ Artifacts are refreshed by each agent's own runtime in the background, never in 
 - **Status token**: refresh before its actual `exp`. Refreshing halfway between `iat` and
   `exp` allows for an overlap certificate that shortens the configured lifetime.
 - **Receipt**: re-fetched only when the agent's latest sealed event changes — certificate
-  rotation or a version's registration ([ANS-1 §7](ans-1-registration.md#7-lifecycle-operations)).
+  rotation or initial registration ([ANS-1 §7](ans-1-registration.md#7-lifecycle-operations)).
 
 Peers never call the TL to verify each other in this tier; only each agent's own background
 refresh touches the TL.
@@ -432,7 +430,7 @@ sequenceDiagram
     rect rgb(230, 230, 250)
         Note over Caller,TL: Pre-connection (cacheable / background refresh)
         Caller->>DNS: _ans-badge.{calleeHost} TXT?
-        DNS-->>Caller: version + badge URL
+        DNS-->>Caller: badge locator(s)
         Caller->>Caller: badge URL host in trusted-TL allowlist?
         Caller->>TL: GET /v1/agents/{agentId}
         TL-->>Caller: badge (status, fingerprints)
@@ -449,14 +447,15 @@ sequenceDiagram
     Caller->>Callee: application data
 ```
 
-1. **DNS lookup.** Query `_ans-badge.{calleeHost}` TXT (§4.2). No record → not a registered ANS
-   agent. Multiple records → select the version the caller intends to call when it knows one;
-   otherwise prefer `ACTIVE` and disambiguate by certificate fingerprint after the handshake
-   (§8.1 — callees announce no version at the TLS layer).
-2. **Trusted-TL check, then fetch.** Confirm the badge URL's host is a trusted TL, then fetch the
-   badge.
-3. **Status.** `ACTIVE` / `WARNING`: proceed. `DEPRECATED`: proceed, prefer an ACTIVE sibling
-   version when one exists (§8.1). `EXPIRED` / `REVOKED`: reject.
+1. **DNS lookup.** Query `_ans-badge.{calleeHost}` TXT (§4.2). Select candidates for the intended
+   name or registration ID using §8.1. A caller that knows only the host keeps every candidate.
+2. **Trusted-TL check, then fetch.** Check the locator against the trusted TLs. Fetch the badge
+   and verify its signed ID against the expected ID, when known, and any ID in the locator.
+   A legacy locator can omit the ID. The signed host must match the dialed host, and the
+   assigned name must agree with the TXT record's version or omission.
+3. **Status.** Proceed for `ACTIVE` or `WARNING`. A `DEPRECATED` registration carries a migration
+   signal. Reject `EXPIRED` or `REVOKED`. With several candidates, this removes the candidate
+   and the connection is rejected only when none remains (§8.1).
 4. **TLS handshake and comparison.** Connect over TLS; validate the chain to a trusted public CA
    as usual; compute `SHA-256(cert.Raw)` over the presented Server Certificate; require the
    fingerprint to equal some entry of `attestations.serverCerts[]`; require `agent.host` to equal
@@ -479,6 +478,8 @@ until the comparison completes.
 | Status `EXPIRED` / `REVOKED` | Reject |
 | Fingerprint matches no `serverCerts[]` entry | Refresh badge once, then reject (§8.2) |
 | `agent.host` ≠ dialed host, or hostname verification fails | Reject |
+| Host-only caller, at least one candidate passes every check above | Accept for the dialed host (§8.1) |
+| Host-only caller, no candidate passes | Reject |
 
 ### 5.2 SCITT tier
 
@@ -511,9 +512,9 @@ sequenceDiagram
 5. **Bind to the connection.** The Server Certificate's fingerprint must equal some
    `validServerCerts` entry; the receipt event's `agent.host` must equal the host the caller
    resolved and dialed, and the certificate must pass standard hostname verification against that
-   same requested name (§5.1 step 4 — the artifacts alone cannot supply this anchor); the receipt
-   event and status token must name the same agent (full `ansName`, and the agent identifier when
-   both carry one). Optionally compare `metadataHashes` against a fetched Agent Card.
+   same requested name (§5.1 step 4). Check that the receipt and token identify the same
+   registration under §4.3. If the caller expected a specific registration, its name or ID MUST match
+   the verified evidence (§8.1). Optionally compare `metadataHashes` against a fetched Agent Card.
 
 ### 5.3 DANE/TLSA (optional, both tiers)
 
@@ -546,16 +547,16 @@ processing application data.
 
 1. The TLS layer validates the client certificate chain against the RA Private CA trust anchor.
    No chain → reject at the TLS layer.
-2. Extract from the validated certificate:
+2. Extract the registered name and host from the validated certificate:
    - **DNS SAN**: the caller's FQDN, e.g. `caller.example.com`. Exactly one DNS SAN is
-     present and it MUST equal the host component of the URI SAN. The Common Name is optional;
-     when present it MUST also equal that host.
+     present and it MUST equal the registered host parsed under ANS-2 §2. The Common Name is
+     optional and, when present, MUST equal that host.
    - **URI SAN**: the full ANSName, e.g. `ans://v1.0.0.caller.example.com` ([ANS-2
      §3](ans-2-versioned-naming.md#3-the-identity-certificate)). Exactly one URI SAN is required.
      No URI SAN → not an ANS Identity Certificate.
-3. Parse the version from the URI SAN: strip the leading `ans://` and the trailing `.{FQDN}`
-   (the host component of the ANSName, which equals `agentHost` and the DNS SAN by
-   construction); the remainder is the `v`-prefixed version.
+3. Retain the entire ANSName for the badge or SCITT comparison. For example, both
+   `ans://caller.example.com` and `ans://v1.0.0.caller.example.com` yield the registered host
+   `caller.example.com`. They select different registrations.
 
 The handshake completes before verification, but the callee MUST NOT process application requests
 until verification finishes. Cache verified results per §6.4.
@@ -570,9 +571,8 @@ in depth.
 
 ### 6.2 Badge tier
 
-1. Query `_ans-badge.{callerFQDN}` TXT. When multiple records exist, select the record whose
-   `version` field equals the version from the URI SAN (§8.1). Apply the trusted-TL check (§4.2)
-   before fetching.
+1. Query `_ans-badge.{callerFQDN}` TXT. Select the locator for the full ANSName in the URI SAN
+   under §8.1. Apply the trusted-TL check (§4.2) before fetching.
 2. Fetch the badge and validate:
 
 | Client certificate | Badge field | Requirement |
@@ -585,7 +585,8 @@ in depth.
 ### 6.3 SCITT tier
 
 The caller sends its receipt and status token in the request headers (§4.6). The callee verifies
-both artifacts locally (§4.3, §4.4) and binds them to the presented certificate:
+both artifacts locally (§4.3, §4.4), including the log, registration ID and full name
+agreement in §4.3. The presented certificate must match that registration:
 
 | Client certificate | Artifact field | Requirement |
 | --- | --- | --- |
@@ -752,10 +753,8 @@ The certificate that signed the proof must be the certificate the TL vouches for
    token's `ansName` host (case-insensitive). No URI SAN fails closed. Verifiers MAY require full
    ANSName equality; the two are equal by construction for conformant issuance, since the RA
    validates the URI SAN against the registration's ANSName before signing.
-3. **Receipt agreement.** When a receipt is presented, the sealed event in its leaf payload MUST
-   name the same agent as the status token: equal `ansName` — compared case-insensitively over
-   the **full** name, version segment included — and equal agent identifier when both artifacts
-   carry one. A leaf naming no agent at all is invalid.
+3. **Receipt agreement.** When a receipt is presented, check that it and the token identify
+   the same registration under §4.3.
 4. **Peer pinning (optional).** A callee that only accepts known peers compares the authenticated
    ANSName host against its configured set.
 
@@ -929,7 +928,7 @@ tightened check — is a **profile revision**. This document defines revision 1 
   callers can verify before selecting that revision. The status token's `metadataHashes` does
   not provide this mutable selection channel: those hashes are optional at registration, and
   [ANS-1 §7](ans-1-registration.md#7-lifecycle-operations) defines no operation to update them
-  in place. Changing the sealed metadata requires a new version registration; changing the
+  in place. Changing the sealed metadata requires a separate registration; changing the
   document alone causes an integrity mismatch. The caller's comparison is also optional (§5.2).
   A revision 2 specification must define the selection channel and its failure, migration, and
   downgrade rules before callers can select it.
@@ -984,37 +983,37 @@ RFC 9530's `sha-256` semantics; only the carriage differs.
 The digest covers content octets, not HTTP headers or the query string. Authority-bearing
 parameters belong in the bound content or the bound path, never in the query (§7.3).
 
-## 8. Version changes and certificate rotation
+## 8. Registration selection and certificate rotation
 
-### 8.1 Version changes
+### 8.1 Selecting a registration on a shared host
 
-A version bump is a new registration under the same `agentHost`
-([ANS-2 §2.3](ans-2-versioned-naming.md#23-supersession)): both versions are ACTIVE with
-independent Identity Certificates, independent TL entries, and coexisting `_ans-badge` records.
-ANS imposes no retirement timeline; the AHP MAY mark the old version `DEPRECATED` to signal
-migration.
+A host can publish a badge locator for `ans://agent.example.com` alongside one for
+`ans://v1.0.0.agent.example.com`. A request for the first name selects the record with no
+`version` field. A request for the second selects `version=v1.0.0`. A verifier with an
+expected registration ID can select the locator for that ID directly. In either case the
+verified evidence MUST identify the intended registration. The trusted log and registration ID
+identify the same registration across RA restarts. The `raId` in a badge can change when
+another instance signs an event. A live sibling cannot stand in for
+a missing, expired or revoked one. When several registrations are `ACTIVE`, ANS gives none
+precedence. A caller that needs a preferred registration chooses it under its own policy.
 
-- **Selecting the right badge**: the caller's certificate URI SAN (Method A) carries the version;
-  match it against the `version` field across the `_ans-badge` TXT records rather than fetching
-  every badge. Callers verifying a callee (whose Server Certificate carries no version) prefer an
-  ACTIVE record, or the record for the version they intend to call. Discovery records do not help
-  here: `ANS_DNSAID` SVCB rows carry no version discriminator — coexisting versions' rows share
-  one RRset at the bare FQDN — so version selection rides the badge record's `version` field (or
-  the URI SAN) regardless of discovery profile. Server Certificates cannot carry the version the
-  way Identity Certificates do — public CAs cannot issue the `ans://` URI SAN
-  ([ANS-2 §3](ans-2-versioned-naming.md#3-the-identity-certificate)) — so the callee-side version
-  signal is the SCITT tier: the callee's status token `ansName` names the exact version it is
-  serving (§5.2), the callee-side analogue of the caller's URI SAN.
-- **SCITT artifacts are per-version**: each version has its own receipt (its own leaf) and its
-  own status token (its own `ansName`). Certificate-fingerprint arrays absorb rotations *within*
-  a version; version changes produce separate artifacts, never merged arrays.
+A versionless name can be registered again after its earlier registration is revoked
+([ANS-2 §2.3](ans-2-versioned-naming.md#23-coexistence)). Until the owner removes the old
+locator, a host can publish two records with no `version` field. A verifier expecting that
+name skips a candidate whose badge is `REVOKED` and uses the remaining one. If none remains,
+it rejects. A verifier expecting the earlier registration's ID still rejects. Evidence and
+certificates from the earlier registration do not authenticate the new one, because each
+check binds to a registration ID and that registration's own fingerprints.
 
-| Scenario | Recommendation |
-| --- | --- |
-| Single ACTIVE badge matches | Accept |
-| Multiple records, version-selected badge ACTIVE | Accept |
-| Version-selected badge DEPRECATED | Accept with a migration warning |
-| No badge matches the presented certificate | Reject |
+A verifier starting with only a host checks the published locators under §5.1. One passing
+badge authenticates the callee for the dialed host. To identify a particular registration
+from those badges, exactly one registration must pass and the verifier must rule out every
+other candidate. For example, a revoked badge or a badge that omits the presented Server
+Certificate rules out that registration. An unreachable badge leaves its registration unresolved.
+
+If more than one registration could match, a caller that needs a particular one must verify
+an explicit name or registration ID, or use the peer's verified SCITT evidence (§5.2).
+DNS answer order, SVCB values and release numbers do not establish a preference.
 
 ### 8.2 Certificate rotation
 
@@ -1040,10 +1039,13 @@ status. Earlier snapshots remain available at `GET /v1/agents/{agentId}/audit`.
 
 Distinguish NXDOMAIN (record does not exist → not an ANS agent) from SERVFAIL/timeout (lookup
 failed → apply failure policy). When some of several `_ans-badge` URLs fail to fetch, one
-retrieved-and-matching badge suffices; none retrievable → failure policy.
+retrieved badge suffices if it identifies the intended registration and passes all checks.
+If none can be retrieved for that registration, apply the failure policy. For a caller that
+knows only the host, a passing badge authenticates the dialed host. An unresolved candidate
+prevents the caller from identifying a unique registration from the badges alone (§8.1).
 
 NXDOMAIN can be the *post-revocation* state, not only the never-registered one: revocation
-deletes the version's records, `_ans-badge` included
+removes the registration's dedicated records, `_ans-badge` included
 ([ANS-1 §7](ans-1-registration.md#7-lifecycle-operations)'s `dnsRecordsToRemove`). So when a peer
 presents an ANS Identity Certificate and its host publishes no matching badge record, the
 determinate answer is rejection (§6.6) — a cached pre-revocation badge is not a fallback. §9.2's
@@ -1132,7 +1134,7 @@ A conformant ANS-6 verifier (callee side):
    signature), status token (signature, `exp`, rejection of `EXPIRED` and `REVOKED`), root-key handling with
    `kid` cross-reference.
 3. Under the badge tier, enforces the trusted-TL allowlist (§4.2) before every badge fetch and
-   the §6.2 match set, including version selection.
+   the §6.2 checks for the selected registration.
 4. Treats every procedure's result as authentication only, applying authorization separately.
 
 A conformant ANS-6 caller:

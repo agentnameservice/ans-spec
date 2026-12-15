@@ -29,6 +29,14 @@
       "type": "object"
     },
     "Attestations": {
+      "not": {
+        "anyOf": [
+          { "required": ["identityCert"] },
+          { "required": ["serverCert"] },
+          { "required": ["validIdentityCerts"] },
+          { "required": ["validServerCerts"] }
+        ]
+      },
       "properties": {
         "dnsRecordsProvisioned": {
           "description": "DNS records provisioned for the agent",
@@ -167,7 +175,7 @@
           "type": "string"
         },
         "raId": {
-          "description": "Registration Authority identifier",
+          "description": "Identifier of the RA instance that signed this event.",
           "type": "string"
         },
         "renewalStatus": {

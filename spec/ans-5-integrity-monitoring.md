@@ -54,21 +54,27 @@ output is implementation-defined.
 
 ## 4. Verification checks
 
-The AIM verifies each ACTIVE registration independently. A third party must detect misissuance, drift, or compromise without insider access to the registry; the verification checks below implement this through independent trust channels (PKI, DNS/DNSSEC, TL).
+The AIM verifies each ACTIVE registration independently. It attributes findings to the registration
+ID in the context of its issuing RA. The registration keeps its monitoring history across service
+releases, credential changes and publication under a newer event schema. Monitoring compares the public PKI, DNS and log evidence for that registration.
 
 | Check | What the AIM does | Pass condition | Required when |
 | --- | --- | --- | --- |
 | **TL presence** | Query the ANS-4 TL for the registration's most recent sealed event | Inclusion proof verifies against the TL's Signed Tree Head | Always |
 | **DNS pointer** | Authoritative DNS query for the records emitted per ANS-3, with DNSSEC validation when the zone is signed | Records exist, content matches TL-sealed expected values, and DNSSEC validates (when signed) | Always (against the record set the registration's discovery profiles emit, [ANS-3 §6](ans-3-dns-publication.md#6-discovery-profiles)) |
 | **Server Certificate match** | TLS handshake to the operational endpoint, extract certificate fingerprint | Fingerprint matches the value sealed in the TL | When the anchor profile ties to TLS (FQDN; `did:web` resolved domain) |
-| **Identity Certificate match** | Verify identity certificate fingerprint against TL-sealed value (see §4 note below) | Fingerprint matches | Only when ANS-2 versioned registration |
+| **Identity Certificate match** | Verify identity certificate fingerprint against TL-sealed value (see §4 note below) | Fingerprint matches | When the registration has an Identity Certificate |
 | **Schema integrity** | Fetch each endpoint's `metaDataUrl`, hash the document | Hash matches the protocol-keyed entry in the TL `attestations.metadataHashes` map (e.g. `metadataHashes["A2A"]`) | Only when per-endpoint `metaDataHash` values were submitted at registration |
 | **Principal binding (ENS_ENSIP25)** | Resolve ENS name; verify `agent-registration[<registry>][<tokenId>]` text record; verify ERC-8004 registration file lists the ENS name | Both directions agree | Only when `principalBinding.type` is `ENS_ENSIP25` |
-| **Principal binding (ENS_ENSIP26)** | Resolve the ENS name from the agent's principal binding; verify its `agent-endpoint[ans]` text record (ENSIP-26) names one of the agent's ANSNames in URI form (`ans://…`) | Record matches the ANSName of an ACTIVE version of the agent | Only when `principalBinding.type` is `ENS_ENSIP26` |
+| **Principal binding (ENS_ENSIP26)** | Resolve the ENS name from the agent's principal binding; verify its `agent-endpoint[ans]` text record (ENSIP-26) names the linked registration in URI form (`ans://…`) | Record matches the ANSName of the linked ACTIVE registration | Only when `principalBinding.type` is `ENS_ENSIP26` |
 | **Principal binding (DID_WEB)** | Fetch `/.well-known/did.json` from the declared domain | DID document exists with a valid verification method | Only when `principalBinding.type` is `DID_WEB` |
 | **Principal binding (LEI)** | Verify vLEI credential signature against the issuing entity's registered key (Option A) or against the LOU's custom field signature (Option B) per the [lei profile](identity-profiles/lei.md) | Signature valid and LEI ACTIVE in GLEIF database | Only when `principalBinding.type` is `LEI` |
 | **Principal binding (BIOMETRIC_HASH)** | Verify the biometric credential against the declared verifier's public key. The raw biometric data is never transmitted; only a hash or zero-knowledge proof | Credential verifies and matches the registered binding | Only when `principalBinding.type` is `BIOMETRIC_HASH` |
 | **On-chain identity (ERC-8004)** | Verify agentId ownership on the Identity Registry, check Reputation Registry for active feedback | Owner address matches `principalBinding.identifier` | Only when `onChainId` references an ERC-8004 registration |
+
+On a shared host, compare the record value sealed for the registration being checked.
+In a versionless `_ans` or `_ans-badge` record, the `version` field must be absent.
+A record for another registration in the same DNS answer cannot satisfy this check.
 
 **DNS pointer record types.** The AIM MUST verify the profile's TXT pointers
 (`_ans`, `_ans-badge`, or `_ra-badge`, as applicable).

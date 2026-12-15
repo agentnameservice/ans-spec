@@ -103,10 +103,10 @@ fails), never a false accept.
 
 ## 6. Lifecycle specifics
 
-The SVCB rows are per-registration: one row per endpoint for the registration's version. Version
-coexistence across registrations and revocation cleanup are ANS-1/ANS-2 concerns
-([ANS-1 §7](../ans-1-registration.md#7-lifecycle-operations)); on revocation of the last ACTIVE
-version the AHP removes the SVCB and `_ans-badge` records the RA's revocation response lists.
+Each registered endpoint contributes an SVCB record. SVCB carries no software-version field.
+The same record value can serve several registrations on one host. Use the badge locator and
+signed evidence to select a specific registration. On revocation, preserve any record value
+still in use or needed for activation under [ANS-3 §3](../ans-3-dns-publication.md#3-record-set-and-child-label-structure).
 
 ## 7. Coexistence and presentation safety
 
