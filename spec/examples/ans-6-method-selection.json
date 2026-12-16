@@ -1,0 +1,45 @@
+{
+  "description": "Local SDK and verifier policy cases for ANS-6 section 3.5. Each case starts independently. Method B2 is the registration-bound DPoP profile in section 7.5. Method A is mTLS.",
+  "selectionDefaults": {
+    "allowedInPreferenceOrder": ["B2", "A"],
+    "advertisementRequired": true,
+    "advertisement": "authenticated-current-registration-and-endpoint",
+    "offered": ["B2", "A"]
+  },
+  "selectionCases": [
+    {"case": "both methods available", "set": {}, "sendWith": "B2"},
+    {"case": "explicit mesh policy", "set": {"allowedInPreferenceOrder": ["A"], "advertisementRequired": false, "advertisement": "absent", "offered": []}, "sendWith": "A"},
+    {"case": "peer advertises only mTLS", "set": {"offered": ["A"]}, "sendWith": "A"},
+    {"case": "no common method", "set": {"allowedInPreferenceOrder": ["B2"], "offered": ["A"]}, "sendWith": null},
+    {"case": "required advertisement absent", "set": {"advertisement": "absent"}, "sendWith": null},
+    {"case": "unsigned advertisement", "set": {"advertisement": "unauthenticated"}, "sendWith": null},
+    {"case": "stale advertisement", "set": {"advertisement": "stale"}, "sendWith": null},
+    {"case": "advertisement for another registration", "set": {"advertisement": "wrong-registration"}, "sendWith": null},
+    {"case": "advertisement for another endpoint", "set": {"advertisement": "wrong-endpoint"}, "sendWith": null}
+  ],
+  "requestDefaults": {
+    "selected": "B2",
+    "proof": "valid-B2",
+    "tlsPeer": "verified-client-leaf",
+    "identityBinding": "listed",
+    "statusToken": "fresh",
+    "receipt": "valid",
+    "receiptRequired": true,
+    "expectedRegistration": "matches"
+  },
+  "requestCases": [
+    {"case": "selected DPoP with full evidence", "set": {}, "authenticatedWith": "B2"},
+    {"case": "DPoP over ordinary server TLS", "set": {"tlsPeer": "no-client-leaf"}, "authenticatedWith": "B2"},
+    {"case": "DPoP absent on an mTLS connection", "set": {"proof": "absent"}, "authenticatedWith": null},
+    {"case": "legacy proof on a B2 route", "set": {"proof": "valid-B1"}, "authenticatedWith": null},
+    {"case": "replayed proof on a new connection", "set": {"proof": "replay"}, "authenticatedWith": null},
+    {"case": "missing required receipt", "set": {"receipt": "absent"}, "authenticatedWith": null},
+    {"case": "preconfigured receipt-optional mode", "set": {"receiptRequired": false, "receipt": "absent"}, "authenticatedWith": "B2"},
+    {"case": "invalid optional receipt supplied", "set": {"receiptRequired": false, "receipt": "invalid"}, "authenticatedWith": null},
+    {"case": "badge available but required status token absent", "set": {"statusToken": "absent", "badge": "fresh"}, "authenticatedWith": null},
+    {"case": "explicit mTLS with SCITT evidence", "set": {"selected": "A", "proof": "absent"}, "authenticatedWith": "A"},
+    {"case": "mTLS peer assertion from untrusted source", "set": {"selected": "A", "tlsPeer": "untrusted-header"}, "authenticatedWith": null},
+    {"case": "mTLS removed leaf on existing connection", "set": {"selected": "A", "identityBinding": "retired"}, "authenticatedWith": null},
+    {"case": "mTLS shared leaf with other registration's evidence", "set": {"selected": "A", "expectedRegistration": "mismatch"}, "authenticatedWith": null}
+  ]
+}

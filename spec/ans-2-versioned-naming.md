@@ -142,7 +142,8 @@ evidence need not identify the other registrations or their owners.
 
 ## 4. mTLS with Identity Certificates
 
-For a caller using mTLS, the TLS handshake proves possession of the private key and the peer validates the
+New integrations SHOULD use the registration-bound DPoP profile in ANS-6. Peers MAY select mTLS
+when both support it. In that case the TLS handshake proves possession of the private key and the peer validates the
 certificate under its own TLS trust and purpose policy. The peer then verifies the caller's claimed
 registration and the presented leaf fingerprint against current ANS evidence as specified in
 [ANS-6](ans-6-agent-authentication.md). Neither DNS SAN coverage nor a successful TLS handshake selects a

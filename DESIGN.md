@@ -1,6 +1,6 @@
 # ANS Architecture and Design
 
-This file is a pointer. The normative ANS specification is layered across six documents under [`spec/`](spec/):
+The normative ANS specification spans seven documents under [`spec/`](spec/).
 
 | Layer | File | Topic |
 | --- | --- | --- |
@@ -10,6 +10,7 @@ This file is a pointer. The normative ANS specification is layered across six do
 | ANS-3 | [`spec/ans-3-dns-publication.md`](spec/ans-3-dns-publication.md) | DNS publication, record styles, operator-managed DANE, anchor-conditional emission |
 | ANS-4 | [`spec/ans-4-transparency.md`](spec/ans-4-transparency.md) | SCITT statements and receipts, Transparency Log, checkpoints and tiles, HCS anchoring |
 | ANS-5 | [`spec/ans-5-integrity-monitoring.md`](spec/ans-5-integrity-monitoring.md) | `VerificationWorker`, integrity reporting |
+| ANS-6 | [`spec/ans-6-agent-authentication.md`](spec/ans-6-agent-authentication.md) | Recommended registration-bound DPoP and optional mTLS for caller authentication |
 
 Per-identifier-kind detail (fqdn, did:web, did:key, lei, and deferred sketches for did:plc / did:ethr / did:ion) lives in the [identity profiles](spec/identity-profiles/) under ANS-0 — adding a kind drops in a profile without changing the ANS-0 core contract.
 

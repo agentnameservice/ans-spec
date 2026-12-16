@@ -12,7 +12,7 @@ time, consuming the artifacts the other layers produce — the Identity and Serv
 ([ANS-4](ans-4-transparency.md)). Where [ANS-5](ans-5-integrity-monitoring.md) specifies periodic
 out-of-band monitoring, ANS-6 specifies the per-request path between two agents.
 
-Authentication decomposes along two independent axes:
+Authentication specifies both the evidence a verifier checks and how the caller proves possession.
 
 - **Verification tier** — where the trust evidence comes from. The **badge tier** queries the TL
   at connection time and trusts its response. The **SCITT tier** verifies receipt and status-token
@@ -23,10 +23,12 @@ Authentication decomposes along two independent axes:
   proof of possession)** carries an RFC 9449 DPoP proof in an HTTP header, surviving L7 proxies
   and gateways that terminate TLS.
 
-The two methods have equal standing. A deployment picks per its topology: Method A where the TLS
-path between the agents is end-to-end; Method B where intermediaries terminate TLS, or where
-client certificates are operationally unavailable. A conformant callee implements at least one
-method and documents which (§10).
+New integrations SHOULD use registration-bound DPoP (§7.5). Revision 2 signs the registration
+ID and a digest of the presented status token. An HTTP client can authenticate each request
+when it can set headers but does not control the TLS handshake.
+Method A remains an OPTIONAL, conformant choice for peers with a client-authenticated TLS
+connection, including deployments using qualifying SPIFFE credentials (§6.1). Both methods
+require server TLS and endpoint hostname verification (§5).
 
 ANS-6 does **not** specify:
 
@@ -96,11 +98,11 @@ verify an mTLS caller with either tier (§6). Verifying a DPoP caller requires a
 | Property | Method A: mTLS | Method B: application-layer PoP (DPoP) |
 | --- | --- | --- |
 | Proof mechanism | Identity Certificate + `CertificateVerify` in the TLS handshake | RFC 9449 DPoP proof in the `DPoP` request header |
-| Survives TLS-terminating proxies | No — the L7 hop drops the client identity | Yes — the proof rides the HTTP request end to end |
-| Channel binding | Yes — the proof is the channel | No — the channel is server-authenticated HTTPS only |
+| TLS termination | The terminator verifies the client and binds its result to the forwarded request (§6.1) | The verifier checks the proof on the forwarded HTTP request |
+| Channel binding | The handshake binds the client key to the TLS connection | The proof authenticates the HTTP request independently of the TLS session |
 | Request binding | No — the handshake authenticates the connection, not individual requests | Yes — each proof binds one HTTP method + URL + content, single-use |
 | Trust anchor for the caller's certificate | TLS client trust configured by the callee, plus the current ANS identity binding (§6) | Current identity binding in a verified status token (§7.5) |
-| Callee-side state | None beyond TLS | Replay cache (§7.6) |
+| Callee-side state | TLS peer binding and current registration evidence (§6.4) | Current registration evidence and shared replay cache (§7.6) |
 
 In both methods the **callee** is authenticated the same way: TLS server authentication provides
 its possession proof, and §5 provides its identity and liveness checks. The methods differ only
@@ -119,6 +121,28 @@ Method A composes with either tier: the mTLS handshake authenticates the caller'
 and the badge (§6.2) or the caller's SCITT artifacts (§6.3) establish identity and liveness.
 Method B requires the SCITT tier: its binding checks run against the status token's certificate
 fingerprint arrays (§7.5), and its whole point is a request path free of per-request TL queries.
+
+### 3.5 Selecting the caller method
+
+Before sending a protected request, the caller MUST select a mutually supported method for the
+intended endpoint. The callee MUST enforce the method its policy selects for that endpoint and
+peer. A fixed choice in trusted configuration at both ends is sufficient. A service supporting
+both methods can, for example, configure separate HTTPS listeners. The presence or absence of a client
+certificate, a `DPoP` header or a receipt MUST NOT select the method or lower its requirements.
+
+Peers MAY use a capability advertisement under an agreed profile. Before using it, verify that
+the issuer is authorized for the expected registration at a trusted TL and that the authenticated
+contents cover the intended endpoint, supported choices and a current validity period. Local policy sets
+the permitted methods, DPoP revisions and required evidence. An advertisement can narrow those
+choices. A DNS hint, an unverified Agent Card or an HTTP challenge cannot authorize a choice.
+If selection depends on an advertisement and it is missing, stale or invalid, or there is no
+common permitted method, the caller MUST stop before sending the protected request.
+
+For a selected method, a missing or invalid proof, a timeout, or missing required evidence
+MUST NOT trigger an automatic retry with a different method, a legacy revision, fewer evidence
+checks or anonymous access. The verifier MUST reject a request that fails the selected policy,
+even if the connection carries a valid credential for the other method. A retry under the same
+Method B policy requires a fresh proof and `jti`. Application retry safety is a separate decision.
 
 ## 4. Verification artifacts
 
@@ -390,9 +414,9 @@ exchange:
 
 Agents SHOULD include their artifacts on **every** request and response, not only the first —
 this lets peers observe a refreshed status token the moment it rotates. Re-presentation does not
-imply re-verification: a receiver SHOULD cache the verified result keyed by the artifact bytes
-(or their hash) and re-run cryptographic verification only when the presented bytes change or
-the cached token's `exp` passes. The Method-B possession proof is the exception — it is
+imply repeating every signature check. A receiver MAY cache artifact signature verification
+by artifact digest and trusted TL key. On every use it MUST enforce the applicable time bounds,
+expected registration and binding to the actual peer credential (§5–§7). The Method-B proof is
 single-use by design and is verified on every request (§7.4). Each of these headers,
 plus `Authorization` (which drives the token binding in §7.8), MUST appear at most once; a
 verifier MUST reject a request carrying duplicates, since two hops reading different values of
@@ -505,10 +529,11 @@ sequenceDiagram
 ```
 
 1. **TLS handshake** as in §5.1 step 4; capture the Server Certificate.
-2. **Extract artifacts** from the response headers (§4.6). Either header absent → fall back to
-   the badge tier.
-3. **Verify the receipt** (§4.3 algorithm). Malformed → fall back to badge tier; a *failed*
-   Merkle proof or signature → reject (§9).
+2. **Extract artifacts** from the response headers (§4.6). Reject missing required evidence.
+   If the preselected server-verification policy permits a badge when an artifact is absent,
+   apply §5.1. Any artifact supplied MUST pass its checks.
+3. **Verify the receipt** (§4.3 algorithm). Reject a malformed receipt, invalid signature or
+   failed inclusion check.
 4. **Verify the status token** (§4.4 algorithm). For an expired token, apply §9.4. For an
    `EXPIRED` or `REVOKED` agent, reject.
 5. **Bind to the connection.** The Server Certificate's fingerprint must equal some
@@ -565,7 +590,11 @@ labels compared case-insensitively).
 
 A TLS terminator acting for the callee may perform these checks. The application may rely on
 its result only over a trusted path that binds the authenticated peer to the same request.
-A client-supplied identity header or a copy of a certificate is insufficient.
+The terminator MUST discard client-supplied copies of its identity assertions. If it forwards
+a result, the backend MUST authenticate the terminator and bind the trusted TL, registration ID,
+actual TLS client leaf fingerprint and acceptance deadline to this request. The deadline MUST
+respect both the leaf validity and the evidence window (§11.1). A backend connection pooled
+across clients cannot identify the originating client.
 
 ### 6.2 Badge tier
 
@@ -594,9 +623,10 @@ long-lived or resumed sessions, the callee MUST still have eligible status evide
 valid leaf. On resumption, require a new client-authenticated handshake if the original
 leaf cannot be established. Do not treat TLS early data as an authenticated ANS request.
 
-Refresh the evidence by its acceptance deadline (§9). If newly verified evidence excludes
-the leaf or the registration is ineligible, stop accepting work under that identity,
-including on existing streams. Expiry of the RA's domain-control proof has no effect on
+Refresh the evidence by its acceptance deadline (§9). Reject a request whose evidence excludes
+the leaf or shows an ineligible registration. Once the verifier establishes retirement or
+revocation, stop accepting work under that binding, including on existing streams. Apply §8.2
+when two tokens cannot be ordered. Expiry of the RA's domain-control proof has no effect on
 runtime verification.
 
 ### 6.5 Authorization placement
@@ -618,8 +648,9 @@ SPIFFE/TLS checks and the registration binding above.
 Method B moves the caller's possession proof from the TLS handshake to the application layer as a
 [DPoP](https://www.rfc-editor.org/rfc/rfc9449) proof — the RFC-stable form of the IETF WIMSE
 workload-proof-token pattern — carried in the standard `DPoP` header over ordinary
-server-authenticated HTTPS. No client certificate appears in the handshake, so the proof survives
-L7 proxies, gateways, and any hop that terminates TLS.
+server-authenticated HTTPS. A client certificate is unnecessary. If the transport also uses
+mTLS, a verifier that selected Method B still requires the DPoP proof. A gateway can forward
+the proof when it preserves the signed request components (§7.3, §7.13).
 
 Where textbook DPoP gets its identity binding from an authorization server stamping a key
 thumbprint into an access token, this profile gets it from the Identity Certificate and the
@@ -799,16 +830,12 @@ the header, they MUST read identical bytes — one parser, not two.
 
 ### 7.9 RFC 9449 conformance notes
 
-- Proofs are wire-conformant RFC 9449 DPoP: a textbook DPoP verifier accepts them. ES256-only is
-  a restriction [RFC 9449 §4.3](https://www.rfc-editor.org/rfc/rfc9449#section-4.3) item 5
-  permits a deployment to impose. The closed header set of §7.2 is a deliberate **deviation**,
-  not a permitted restriction: RFC 9449 §4.2 allows additional header parameters and
-  [RFC 7515 §4](https://www.rfc-editor.org/rfc/rfc7515#section-4) requires ignoring unrecognized
-  ones, so an ANS-6 verifier rejects some RFC-conformant proofs (one carrying a library-added
-  `kid`, for example). Interoperability is asymmetric by choice — ANS-6 proofs validate anywhere,
-  but an ANS-6 verifier is stricter than the RFC; §11.9 is the rationale and §7.12 is how the
-  profile evolves under that strictness. Skipping `x5c` chain validation in favor of the §7.5
-  status-token binding and validity check is likewise a deviation from
+- The proof uses the DPoP compact JWS format. RFC 9449 permits an algorithm allowlist. ANS-6
+  also requires the four protected header parameters in §7.2 and rejects extras, including
+  a library-added `kid`. Section 7.5 obtains trust in the leaf from the registration binding.
+  A JOSE verifier applying the PKIX path validation in RFC 7515 §4.1.6 can reject a privately
+  issued leaf even when its ANS binding is valid. SDKs MUST implement the full ANS checks
+  before returning an authenticated registration. [RFC 9449 §4.3](https://www.rfc-editor.org/rfc/rfc9449#section-4.3),
   [RFC 7515 §4.1.6](https://www.rfc-editor.org/rfc/rfc7515#section-4.1.6).
 - Server-provided nonces (RFC 9449 §8–§9) are not used: for direct agent-to-agent requests the
   tight `iat` window plus single-use `jti` bounds replay equivalently, without the extra round
@@ -820,13 +847,12 @@ the header, they MUST read identical bytes — one parser, not two.
 
 ### 7.10 What Method B gives up relative to Method A
 
-DPoP provides sender-constraint, not channel binding: the TLS channel is server-authenticated
-only, and the proof binds the request, not the connection. A caller induced to connect to a
+DPoP binds the proof to the request independently of the TLS connection. A caller induced to connect to a
 hostile callee discloses its receipt and status token (both public documents) and one single-use,
 `htu`-bound, `iat`-bounded proof — the callee learns nothing it can replay elsewhere as that
 caller, but the caller has still spoken to the wrong party; §5's callee authentication is what
-prevents that. There is also no mutual endpoint authentication at the TLS layer and no
-credential confidentiality for the proof itself.
+prevents that. Method B alone provides neither TLS client authentication nor confidentiality
+for the proof beyond the transport.
 
 **No request-content integrity from the base DPoP proof.** The base proof binds only the HTTP
 method and URI: neither the query string (§7.3) nor the message body is covered
@@ -834,8 +860,9 @@ method and URI: neither the query string (§7.3) nor the message body is covered
 TLS — the topology Method B exists for — can therefore alter either on a first, in-flight request
 without invalidating the proof, and that is not replay: the `jti` is unseen and the `iat` fresh.
 The required `ans_content_digest` claim (§7.13) closes this for the message content; the query
-string stays uncovered by design. Method A prevents the tampering structurally — an
-intermediary cannot terminate mTLS to the callee without being the callee.
+string stays uncovered by design. End-to-end mTLS protects the request on that TLS channel.
+When a gateway terminates mTLS, the application relies on the gateway and the protected
+forwarding path in §6.1.
 
 Deployments needing channel binding and mutual endpoint authentication at the TLS layer run
 Method A (or both — the methods are not mutually exclusive on one callee).
@@ -981,6 +1008,12 @@ operator can continue using a still-valid certificate covered by current evidenc
   role. An earlier token can still be valid while lacking the replacement fingerprint.
 - **DANE.** When the operator publishes overlapping TLSA records, apply §5.3 to the full record set.
 
+For automatically rotated credentials, including short-lived X.509-SVIDs, the operator MUST
+automate admission and publication of each replacement leaf before using it for ANS. A new
+leaf from the same issuer with the same SPIFFE ID still has its own fingerprint. Allow time
+for sealing and evidence refresh while the old leaf is usable. If publication is late and
+the old leaf expires, use another authorized, valid leaf or suspend ANS-authenticated calls.
+
 Retiring a binding withdraws that leaf for one role and registration. A verifier MUST NOT
 combine fingerprints from different snapshots. Once it establishes that a binding was
 retired, it MUST NOT use earlier evidence to authorize that binding.
@@ -1030,15 +1063,16 @@ badge-cache staleness threshold.
 ### 9.3 Receipt unavailable (SCITT tier)
 
 A cached receipt remains valid (§4.3). A `503` from the receipt endpoint means the checkpoint is
-pending. Retry after the interval in `Retry-After`. If the server's receipt is missing, the caller
-can verify the server with a badge (§5.1). For a missing caller receipt, a callee can use §6.2 for
-mTLS. With DPoP the callee rejects the request unless it accepts proofs without a receipt under §7.1.
+pending. Retry after the interval in `Retry-After`. Apply the evidence policy selected before
+the request (§3.5). If that policy permits a badge, use §5.1 for the server or §6.2 for an
+mTLS caller. Only a deployment already configured for §7.1's reduced mode may accept a DPoP
+request without a receipt.
 
 ### 9.4 Status token unavailable or expired (SCITT tier)
 
 | Policy | Behavior | Trade-off |
 | --- | --- | --- |
-| Fall back to a badge under §5.1 or §6.2 | Live TL status check | Reintroduces the online query |
+| Use a badge if the selected policy permits §5.1 or §6.2 | Live TL status check for the server or an mTLS caller | Reintroduces the online query |
 | Grace window | Accept a recently-expired token within a bounded grace (e.g. ≤ 1× TTL) | Extends the revocation-latency bound by the grace |
 | Fail closed | Reject | Secure; reduces availability |
 
@@ -1046,7 +1080,8 @@ A `410 Gone` from the status-token endpoint reports current ineligibility. A ver
 cache it as permanent revocation. It may request fresh evidence after recovery. Reject it
 for this request (§4.4). A `501` means the TL has no status tokens.
 
-A caller can use a badge to verify the server (§5.1), whether the caller presents mTLS or DPoP.
+A caller whose server-verification policy permits a badge can verify the server under §5.1,
+whether the caller presents mTLS or DPoP.
 To verify an mTLS caller, the callee can use a badge for its configured peer registration (§6.2).
 To verify a DPoP caller, the callee needs that caller's status token (§7.5).
 
@@ -1072,7 +1107,8 @@ both artifacts are public and can accompany two presentations of the same proof.
 3. **Badge** — live TL query for server verification (§5.1) or mTLS caller verification (§6.2).
 4. **Fail closed.**
 
-Fallbacks apply to *missing or stale* evidence. Evidence that is present and **fails** — a bad
+This order applies only within the evidence policy selected under §3.5. A missing required
+artifact is a rejection. Evidence that is present and **fails** — a bad
 Merkle proof, a forged signature, a fingerprint mismatch, an ineligible status — is a rejection, not
 a trigger to try a weaker tier. Absence is not always innocent either: where the topology lets an
 intermediary remove headers — Method B's operating premise — a missing required SCITT artifact on a `DPoP`
@@ -1080,6 +1116,11 @@ request is a rejection (§7.11, §10), not a fallback trigger. §9.5's reasoning
 a configuration or tampering problem, not an evidence problem.
 
 ## 10. Conformance
+
+Callers and verifiers MUST implement and document at least one method and enforce the selection
+rules in §3.5. Reusable SDKs SHOULD support registration-bound Method B and expose explicit
+peer configuration. An implementation MAY support only Method A. The recommendation does not
+establish that a particular peer supports Method B.
 
 A conformant ANS-6 verifier (callee side):
 
@@ -1104,9 +1145,12 @@ A conformant ANS-6 caller:
    over the content it transmits, including empty content.
 7. Enforces single-valued security headers in both directions (§4.6).
 
-A conformant implementation of either role passes the profile's conformance vectors. The vector
-suite MUST include the §7.2 negative cases — a library-added `kid`, a multi-entry `x5c`, a
-`jwk` carrying members beyond the four, a `d` in the `jwk` — and these payload cases:
+A conformant implementation passes the vectors for its role and supported methods. The
+[method-selection cases](examples/ans-6-method-selection.json) cover §3.5. Each case overrides
+its group's defaults. A null result means no protected request is sent or no ANS identity is
+accepted, respectively. The inputs describe already-checked credentials and evidence.
+Method B verifiers MUST reject the §7.2 header errors, including an extra `kid`, a multi-entry
+`x5c`, or extra or private `jwk` members. The suite also covers the following cases.
 
 - An unknown payload claim is ignored; an otherwise-valid proof still verifies.
 - An absent `ans_profile` and an explicit `ans_profile: 1` both select revision 1; malformed

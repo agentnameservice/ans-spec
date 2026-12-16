@@ -232,3 +232,38 @@ empty-content value are computed fixtures. Assuming the other authentication che
 | Empty | A.5's 46 octets | Reject — content added |
 | Any, with the digest claim omitted | Any | Reject — missing required claim |
 | A.5's 46 octets | The same content carried with chunked transfer coding | Pass — chunk framing is excluded from the digest |
+
+## A.8 Configuring an SDK and migrating a caller
+
+The payment service exposes two HTTPS listeners. Its operator configures the SDK on each side before
+the first protected request. These are illustrative local settings.
+
+| Endpoint | Caller method | Evidence the callee requires |
+| --- | --- | --- |
+| `https://payments.example.com/api/task` | Registration-bound DPoP (A.5) | Receipt and status token from the trusted log |
+| `https://payments.example.com:8443/mesh/task` | mTLS through the service's mesh gateway | Current badge for the configured caller registration at the trusted log |
+
+For the first route the caller supplies its registration ID, signing key, Identity Certificate
+and refreshed artifacts to its SDK. The SDK signs the method, external URL, content and current
+token binding for each request. If the target requires a receipt and the caller omits it, the request
+fails. The SDK never resends the booking to the mesh route on that failure.
+
+On the mesh route the gateway validates the actual client leaf with its configured SPIFFE
+trust bundle, checks the expected workload ID and verifies the registration's badge. A
+privately issued leaf with `URI:spiffe://mesh.example/workload/payments-client`,
+`DNS:agent.example.com` and suitable client purpose can qualify for the caller in A.1.
+The same workload URI without DNS coverage fails ANS authentication. The backend accepts
+the gateway's result only on its authenticated forwarding path and for the matching request.
+
+To migrate that caller, enable and test the DPoP route first, then change the caller's
+configuration. A DNS-covered Identity Certificate can serve both methods if it satisfies
+both purpose policies. Keep any URI-bound revision 1 integration on its explicit legacy policy
+until its peers migrate. The registration ID and previously sealed receipts survive the switch.
+
+When the mesh rotates an SVID, submit the replacement on the same registration and wait for
+evidence listing the new leaf before presenting it. Keep the old leaf only while it and its
+binding are usable. On compromise, request retirement of the affected bindings as described in
+[ANS-1 §7.2](../ans-1-registration.md#72-managing-certificate-bindings).
+Once the verifier establishes retirement, it stops accepting work under that leaf, including
+on an open stream. Previously issued evidence has the bounded acceptance window in ANS-6 §11.1. Expiry of the RA's reusable domain
+proof alone leaves runtime verification and token refresh available.

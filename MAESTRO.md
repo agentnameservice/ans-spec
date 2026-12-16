@@ -42,7 +42,8 @@ Agent B → Agent C (tour specialist, RA-registered)
 Your initial agent (a Claude Code session, for example) discovers and connects to a trip-planning agent (Agent B).
 The interaction operates at two security levels.
 
-In this example the parties use mTLS. The client proves possession of its key during
+ANS-6 recommends registration-bound DPoP for new integrations. In this example the parties
+explicitly select mTLS. The client proves possession of its key during
 the handshake. The callee checks the client certificate against the caller's current ANS
 registration, and the caller verifies Agent B's Server Certificate.
 Messages are signed with JWS for non-repudiation:
@@ -323,22 +324,21 @@ Each agent refreshes its own token and presents it in the `X-ANS-Status-Token` h
 ([ANS-6 §4.6](spec/ans-6-agent-authentication.md#46-http-header-transport-and-refresh)).
 Same principle as OCSP stapling: the server fetches proof of current validity
 so the client does not have to.
-When the token is absent or expired, the verifier applies its ANS-6 §9.4 policy:
-fall back to the badge tier, accept within a bounded grace window, or fail closed.
+The verifier applies its configured ANS-6 §9.4 freshness policy. A DPoP caller always needs a
+status token. A badge can authenticate a server or an mTLS caller if the selected policy permits it.
 
 **`[DRAFT:HCS-27]` HCS integration.**
 A client can verify the receipt's Merkle root against a public checkpoint on a Hiero consensus topic,
 confirming the TL has not rewritten history.
 
-### Fallback mechanisms
+### Authentication failures
 
-When full mTLS is not possible (for example, when connecting to a non-RA peer),
-the architecture degrades gracefully.
+Peers select their authentication policy before exchanging protected requests.
 
 | Threat | Scenario | Impact | Mitigation |
 | :--- | :--- | :--- | :--- |
-| **Interop Handshake Failure** | Agent B tries to connect to a legacy Agent C. mTLS presents a certificate Agent C cannot validate. | The booking chain breaks. | The Trust Provisioner (distributes the private CA root to agents' trust stores) checks for Agent C's `_ans-badge` record. When absent, the SDK falls back to one-way TLS with out-of-band credentials. |
-| **Assurance Erosion** | The fallback succeeds, but Agent B has no cryptographic proof of Agent C's registered identity. | A spoofing attack at Agent C's infrastructure could go undetected. | The fallback is an explicit downgrade. Trust rests on a shared secret rather than the Identity Certificate. A Gold-tier agent can refuse fallbacks and abort the connection. |
+| **Interop Handshake Failure** | Agent C rejects Agent B's TLS client certificate on their mTLS endpoint. | The booking request fails. | Fail the call. Check the configured trust roots, certificate purpose and registration binding before retrying. |
+| **Assurance Erosion** | A gateway drops caller proof headers on a DPoP route. | The application could attribute a request to an unverified caller. | Require the selected DPoP proof and evidence on every request, even when the gateway has authenticated a TLS client. |
 
 ### Multi-hop chain risks
 
