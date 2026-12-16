@@ -24,7 +24,8 @@ The owner separately authorizes the same key for Method B through the identity b
   "eventType": "AGENT_REGISTERED",
   "agent": {
     "host": "support.example.com",
-    "name": "Acme Support Agent"
+    "name": "Acme Support Agent",
+    "description": "Customer support agent."
   },
   "attestations": {
     "identityCerts": [
@@ -62,6 +63,16 @@ The owner separately authorizes the same key for Method B through the identity b
       }
     ],
     "domainValidation": "ACME-DNS-01",
+    "endpointMetadata": [
+      {
+        "protocol": "A2A",
+        "agentUrl": "wss://support.example.com/a2a",
+        "metaDataUrl": "https://support.example.com/.well-known/agent-card.json",
+        "metaDataHashes": ["SHA256:3b4f2c1a9e8d7b6c5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b"],
+        "transports": ["STREAMABLE-HTTP", "SSE"],
+        "functions": [{ "id": "lookupOrder", "name": "Lookup Order", "tags": ["order", "support"] }]
+      }
+    ],
     "metadataHashes": {
       "A2A": "SHA256:3b4f2c1a9e8d7b6c5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b"
     }
@@ -79,8 +90,8 @@ If it had instead been created with `version: "1.5.0"`, its name would be
 TXT records would include `version=v1.5.0`.
 
 The HTTPS record carries `dnssecVerified: true` because the resolver authenticated its
-answer. TXT records omit that field. The `metadataHashes` map contains a digest for
-each protocol whose endpoint supplied a `metaDataHash`.
+answer. TXT records omit that field. This single service has one location and one digest,
+so the optional `metadataHashes` map can represent its entire commitment.
 
 ## A.2 Registration with an imported Identity Certificate
 
@@ -248,3 +259,30 @@ timestamp. The registration remains `EXPIRED`.
 The TL needs the preceding eligible evidence to determine which bindings were removed. If it
 cannot establish that prior state, it rejects the omission. If the prior evidence records a
 validation method, the renewal carries it forward.
+
+## A.8 Updating endpoints during a rollout
+
+An owner gets `/v2/ans/agents/{agentId}/endpoints` with ETag `"endpoints-17"`. They PUT the
+complete endpoint collection with `If-Match: "endpoints-17"`, adding the new v1 card digest
+alongside the old one and retaining the v2 endpoint. After checking proof and the precondition
+at commit, the RA returns `202 {"status":"PENDING_PUBLICATION"}`. A competing write with
+`"endpoints-17"` now receives 412. The independent profile ETag still guards a display rename.
+
+The [rollout vector](registration-update-v3.json) contains the resulting signed V3 ingest request,
+the documents as UTF-8 strings (no trailing newline), and the TL's standard-base64 COSE status
+token. Verify it at the supplied time with the fixture public keys. The registration uses the
+DNS-AID profile. Its two SVCB rows carry different card URLs on the same protocol and port.
+
+| Situation | Expected result |
+| --- | --- |
+| During overlap, fetch the old or new card at the v1 URL | Both digests pass for the v1 service |
+| Serve the v2 card at the v1 URL, or substitute any unlisted document | Metadata verification fails |
+| Keep serving the old v1 card after retirement | New evidence rejects it. Previously issued overlap evidence can accept it through its freshness window |
+| Roll back after retirement | Re-add the old digest and distribute authenticated evidence before serving it |
+| Move a card | Publish the old and new URL as distinct records, each with its own digest set. Removing the old record retires that location |
+| Rename and clear the description | Profile PUT carries both fields, with `agentDescription: ""`. The next seal and a cold Finder rebuild retain the original discovery identifier |
+| Replace A2A endpoints with only an HTTP-API endpoint, then restore A2A | The published snapshot clears the old A2A results, then the later publication restores only its listed entries |
+| DNS-01 proof for the same account at `example.com` is still valid | An update to `agent.example.com` can commit. A sibling account or a host under `badexample.com` cannot reuse it |
+| Proof expires during validation, or after commit but before TL append | The first update returns 409. The second publishes its original signed bytes. Existing evidence ages under its ordinary rules |
+| A renewal completes after a rename or endpoint replacement | It seals the committed display and endpoint set with the current certificate families. Revocation that won the race precludes an active update |
+| Two distinct edits restore the same snapshot within one clock tick | The inner event hashes differ. Retrying either signed event returns only its original leaf |

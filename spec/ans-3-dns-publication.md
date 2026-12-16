@@ -119,6 +119,8 @@ in order when assembling that metadata, stopping at the first source that resolv
 2. Otherwise, use the metadata payload from the Transparency Log event the discoverer already
    consumed from the log's event stream.
 
+For either source, verify a metadata document against the signed commitment for the selected
+service and metadata URL under [ANS-6 §4.4](ans-6-agent-authentication.md#44-status-token).
 Discovery clients and catalogs MUST apply the same eligibility rules to both name forms.
 An absent software version is a valid property of a registration. Catalogs MUST preserve an
 established discovery identifier when the registration's display name, release, credentials or
@@ -244,6 +246,13 @@ value is rejected at the API boundary with `422 INVALID_DISCOVERY_PROFILE`. Repe
 profile selects it once. An empty array selects the default. The wired registry and the valid `DiscoveryProfile` enum MUST be identical;
 the RA asserts this coherence at server start and refuses to start on drift.
 
+When adopting or replacing an endpoint collection, generate the resulting records before commit.
+Verify newly required records under §4 while keeping the old set usable, seal the accepted
+snapshot, then retire obsolete rows after accounting for caches and other registrations sharing
+them. Changing only hashes or display text requires no DNS action once the DNS-AID single-hash
+mirror has been retired. `discoveryProfiles` cannot be changed through the endpoint or display PUT.
+A profile transition requires publishing and verifying the new profile before retiring the old.
+
 ## 7. DNS verification modes
 
 ANS-3 defines two operational modes for DNS verification.
@@ -294,7 +303,7 @@ child label is unaffected, so `ANS_TXT` discovery still functions behind an apex
 
 ### 8.4 Coexistence with other DNS records under the same FQDN
 
-`ANS_DNSAID` is ANS's own DNS-AID-aligned profile: its draft-02 params (`cap`, `cap-sha256`, `bap`,
+`ANS_DNSAID` is ANS's own DNS-AID-aligned profile: its draft-02 params (`cap`, `bap`,
 `well-known`) ride the SVCB row in the RFC 9460 §14.3.1 Private Use `keyNNNNN` presentation form
 (`key65400`–`key65409`), which generic SVCB clients ignore per the §8 unknown-key rule. The
 `metadataUrl` that feeds `cap` and `well-known` is validated at registration to be free of every
@@ -373,7 +382,7 @@ ai-agent.acmecorp.com.        3600 IN HTTPS    1 . alpn=h2
 
 ; ANS_DNSAID discovery [RA-content] — one SVCB row per endpoint at the apex; DNS-AID SvcParams in
 ; keyNNNNN Private-Use form; Required=false here because ANS_TXT is also in the set (§6.4).
-ai-agent.acmecorp.com.        3600 IN SVCB     1 . alpn=a2a port=443 key65400=https://ai-agent.acmecorp.com/.well-known/agent-card.json key65401=CY1lDMbSgN7kwPR0iadc8Xub-7rlMFGAbU4IQQiy_yc key65402=a2a key65409=agent-card.json
+ai-agent.acmecorp.com.        3600 IN SVCB     1 . alpn=a2a port=443 key65400=https://ai-agent.acmecorp.com/.well-known/agent-card.json key65402=a2a key65409=agent-card.json
 ai-agent.acmecorp.com.        3600 IN SVCB     1 . alpn=mcp port=8443 key65402=mcp
 
 ; Badge TXT [RA-content] — family record; one per registration; points at the TL badge endpoint

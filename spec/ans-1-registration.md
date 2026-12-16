@@ -13,12 +13,12 @@ The FQDN is the agent's primary anchor under [ANS-0](ans-0-identity-anchor.md). 
 
 - **Registration**: an aggregate the RA owns, identified by `agentId`, carrying the ANSName (the host with an optional version prefix), operational metadata, status, and lifecycle history.
 - **AHP (Agent Hosting Platform)**: the operator that hosts the agent's code and manages its DNS and certificates. Submits the registration request.
-- **Lifecycle event**: an RA-signed record of registration, certificate change, deprecation, or revocation.
+- **Lifecycle event**: an RA-signed record of registration, profile or endpoint update, certificate change, deprecation, or revocation.
 - **Identity Certificate**: an optional X.509 leaf certificate whose private key can authenticate an agent as a caller. The owner authorizes a particular leaf for a particular registration.
 
 ## 3. The registration interface
 
-The V2 management API provides owner-authenticated operations to register an agent, complete domain and DNS verification, inspect a registration, manage its certificates, and revoke it. The same registration identifier follows the agent through certificate changes.
+The V2 management API provides owner-authenticated operations to register an agent, complete domain and DNS verification, inspect a registration, update its profile and endpoints, manage its certificates, and revoke it. The same registration identifier follows the agent through certificate changes.
 
 The `agentHost` field is the operational FQDN used in the registration's ANSName and DNS records.
 
@@ -34,12 +34,13 @@ The AHP submits a registration request:
 | --- | --- | --- | --- |
 | **Identity** | `agentHost` | Yes | Operational FQDN (RFC 1123) |
 | | `version` | No on V2 | Include a bare version such as `1.0.0` to select a versioned ANSName. The V1 registration request still requires a version. |
-| | `agentDisplayName` | Yes | Human-readable name (max 64 chars) |
+| | `agentDisplayName` | Yes | Human-readable name (1–64 characters) |
 | | `agentDescription` | No | Brief capability description (max 150 chars) |
-| **Endpoints** | per-endpoint `protocol` | Yes | `A2A`, `MCP`, or `HTTP-API` (minimum 1 endpoint) |
+| **Endpoints** | per-endpoint `protocol` | Yes | `A2A`, `MCP`, or `HTTP-API` (1–8 endpoint records on V2) |
 | | per-endpoint `agentUrl` | Yes | The endpoint URL; its hostname MUST equal `agentHost` (case-insensitive) |
 | | per-endpoint `metaDataUrl` | No | Protocol metadata location. Its hostname MUST equal `agentHost` (case-insensitive) |
-| | per-endpoint `metaDataHash` | No | `SHA256:`-prefixed SHA-256 of the document at `metaDataUrl`, computed and declared by the AHP (format-validated by the RA, not re-fetched). Sealed into the TL `attestations.metadataHashes` map keyed by the protocol token |
+| | per-endpoint `metaDataHashes` | No | Set of up to four distinct `SHA256:<64 lowercase hex>` digests for this location, declared by the owner. The RA validates the format. A nonempty set requires a metadata URL |
+| | per-endpoint `metaDataHash` | No | Legacy singleton input. Supplying both forms is invalid |
 | | per-endpoint `documentationUrl` | No | Developer documentation |
 | | per-endpoint `functions` | No | Function declarations: `id`, `name`, optional `tags` |
 | | per-endpoint `transports` | No | `STREAMABLE-HTTP`, `SSE`, `JSON-RPC`, `GRPC`, `REST`, `HTTP` |
@@ -49,7 +50,11 @@ The AHP submits a registration request:
 | | `serverCsrPEM` | Conditional | CSR for the RA-issued Server Certificate |
 | | `serverCertificatePEM` (+ optional `serverCertificateChainPEM`) | Conditional | BYOC Server Certificate. Exactly one of `serverCsrPEM` / `serverCertificatePEM` MUST be present |
 
-The RA MUST enforce the field constraints above. More than one endpoint for a protocol returns `422 DUPLICATE_PROTOCOL`. The requested name and owner MUST meet the [ANS-2 naming and coexistence rules](ans-2-versioned-naming.md#23-coexistence). A name already assigned returns `409 ANS_NAME_TAKEN`. A host held by another account returns `409 AGENT_HOST_TAKEN`.
+The RA MUST enforce the field constraints above. V2 accepts repeated protocols under the location,
+digest and size rules in §7.4. V1 accepts a single endpoint per protocol and returns
+`422 DUPLICATE_PROTOCOL` for repeats.
+
+The requested name and owner MUST meet the [ANS-2 naming and coexistence rules](ans-2-versioned-naming.md#23-coexistence). A name already assigned returns `409 ANS_NAME_TAKEN`. A host held by another account returns `409 AGENT_HOST_TAKEN`.
 
 If the request is valid, the RA assigns an `agentId` (UUID v4), constructs the ANSName under ANS-2, and returns the next steps. The owner can omit both identity inputs and add an Identity Certificate later. A supplied chain MUST accompany a leaf for the same role. Certificate admission follows [ANS-2 §3](ans-2-versioned-naming.md#3-the-identity-certificate).
 
@@ -172,7 +177,7 @@ to remove TLSA.
 During `verifyDNS`, the RA submits the registration ID (`ansId`), assigned ANSName and
 agent details to the TL before committing `ACTIVE` (§4.3). The event carries the authorized
 certificate sets, verified DNS records, domain validation method, any declared metadata
-hashes, and the expiry calculated under §7.3.
+hashes, and the expiry calculated under §7.3. New registrations include the complete endpoint snapshot (§6.5).
 
 In V3, a server-only registration has an empty identity certificate array. A versionless
 name omits `agent.version`. A versioned name carries the bare value,
@@ -249,9 +254,35 @@ and **no identity operation writes to an agent's event history** (nor the revers
 detail response gains a computed, optional `identities[]` array (the current-links view) that is
 never stored on the registration; the list response carries no identities field.
 
+### 6.5 `AGENT_UPDATED` and endpoint snapshots
+
+The RA MUST sign an `AGENT_UPDATED` event for each accepted change to the profile or endpoints.
+The registration ID, host, assigned ANSName, lifecycle state, certificate bindings and `expiresAt`
+stay fixed. Only a credential operation can change a binding (§6.3).
+
+The first activation or update under these rules includes the complete profile and endpoint set in
+the [V3 event](../api/tl-response-schema-v3.json). Set `agent.name` to the display name and
+`agent.description` to the description, omitting it when empty. Each `attestations.endpointMetadata`
+entry carries the service attributes (§7.4), its metadata URL when present and an explicit
+`metaDataHashes` array. An empty array authorizes no document. The optional protocol map follows
+the lossless projection in [ANS-6 §4.4](ans-6-agent-authentication.md#44-status-token).
+
+Include both certificate arrays with all recorded certificate facts, the domain-validation method
+used for the change, DNS evidence and expiry. Once a registration carries the endpoint collection,
+every subsequent event except revocation MUST carry the current profile and complete collection.
+A certificate change preserves them, including when the owner retires the last binding in a role.
+
+The RA MUST serialize updates and credential changes per registration. At commit, read the current
+profile, endpoints, credentials and lifecycle. Repeat any DNS check whose inputs changed. Commit
+the resulting state and its signed event for durable publication atomically. Distinct commits
+that recreate an earlier snapshot MUST have distinct inner event bytes. Use sufficient timestamp
+precision and preserve uniqueness across restarts. Publish in commit order and retry the original
+signed bytes. A timeout does not undo a commit. An unsealed update MUST NOT delay terminal
+revocation or restore a revoked registration.
+
 ## 7. Lifecycle operations
 
-The authenticated owner can manage each certificate role separately. Certificate changes preserve the registration's identity and history. Registering under another ANSName creates an independent registration (§7.1).
+The authenticated owner can update the profile and endpoints (§7.4) and manage each certificate role separately. Certificate changes preserve the registration's identity and history. Registering under another ANSName creates an independent registration (§7.1).
 
 Revoking an activated registration produces `AGENT_REVOKED` and is terminal. The owner applies
 `dnsRecordsToRemove` under the [ANS-3 cleanup rules](ans-3-dns-publication.md#3-record-set-and-child-label-structure).
@@ -310,7 +341,7 @@ A usable Server Certificate is required at activation and for continued eligibil
 The identity role counts from the time an Identity Certificate is authorized until the
 last identity binding is explicitly retired, even if its certificate has expired.
 
-For `AGENT_REGISTERED` and `AGENT_RENEWED` snapshots with at least one server binding,
+For `AGENT_REGISTERED`, `AGENT_UPDATED` and `AGENT_RENEWED` snapshots with at least one server binding,
 the RA MUST take the latest `notAfter` in each nonempty role and set `expiresAt` to the
 earliest of those role expirations. If only server bindings remain, their latest
 `notAfter` sets `expiresAt`. Compare RFC 3339 instants in UTC. A certificate is valid
@@ -336,6 +367,72 @@ lapsed, the registration still reports `EXPIRED`. A complete snapshot restoring 
 required role can restore eligibility on the same registration. Revocation is permanent.
 See the [overlap and partial-renewal examples](examples/ans-1-examples.md#a4-certificate-expiry-during-overlap).
 
+### 7.4 Updating registration data
+
+Under `/v2/ans/agents/{agentId}`, authenticated owners GET and PUT two resources.
+GET returns the accepted local representation and a strong ETag scoped to the registration,
+resource and revision. The endpoint resource returns normalized plural hash sets. An absent
+legacy description reads as the empty string.
+
+| Resource | Complete replacement body |
+| --- | --- |
+| `/profile` | Both `agentDisplayName` (1–64 characters) and `agentDescription` (0–150). The empty description clears it |
+| `/endpoints` | `endpoints` with 1–8 records. Each contains `protocol`, `agentUrl`, and optional `metaDataUrl`, hashes, `documentationUrl`, `functions` and `transports` under §4.1 |
+
+A service is identified by `(protocol, agentUrl)`. Each metadata location for that service has
+its own record keyed by `(protocol, agentUrl, metaDataUrl)`. Omission represents a service without
+a metadata URL. Such a record MUST be its service's only record. Multiple metadata locations for a service
+MUST agree on its documentation, functions and transports. Repeated protocols at distinct service
+URLs are valid. Compare protocol enum values and published URL strings exactly after RA admission.
+The RA MUST reject duplicate tuples and ambiguous URL spellings. For comparison it lowercases
+scheme and DNS host, elides the default port, and treats an empty path as `/`. It MUST return and
+seal those normalized URLs, preserve path case and query, and reject userinfo, fragments and
+dot segments (including percent-encoded dot segments).
+
+Service and metadata hosts MUST equal the registered FQDN and be covered by the DNS SANs of the
+Server Certificate and any Identity Certificate per ANS-2 (including valid wildcard coverage).
+A metadata URL MUST use HTTPS. A documentation URL is informational. A replacement removes
+omitted records and digests. Omitted hashes become an empty set. Reject duplicate digests, both hash
+forms together, unknown, immutable or null fields, and invalid nested fields with 422. Certificate,
+ownership, state, version, discovery profile, IDs and timestamps have no generic update operation.
+
+1. Enforce owner authorization for reads and writes. A PUT MUST present the current strong ETag
+   from the same resource in `If-Match`. Return 428 for a missing header and 412 for a failed
+   match (including a weak tag, wildcard, or tag for another resource). At commit recheck the
+   precondition, eligibility and proof. Only an active, non-deprecated registration with a
+   usable certificate in every required role can accept an edit. Otherwise return
+   `409 REGISTRATION_NOT_ELIGIBLE`. If migration finds a newer certificate family at the RA,
+   establish that family in the TL through its own certificate transition before the metadata change.
+2. At commit require and record the owner's eligible domain proof under §4.2.1. If fresh proof
+   is needed, return `409 DOMAIN_VALIDATION_REQUIRED` with `details.validationUrl`. The owner
+   completes the independent challenge and retries against current state. Proof expiry after
+   acceptance does not interrupt publication.
+3. If the first snapshot or the replacement changes required DNS, return `409 DNS_PUBLICATION_REQUIRED` with
+   `details.dnsRecords` (the proposed records in the registration detail format) until the
+   new records verify under ANS-3. Keep the current endpoint set usable through publication
+   and preserve records needed by other registrations. Check the resulting signed event and
+   status-token sizes under ANS-6 §4.4 before committing.
+4. For a changed result, commit under §6.5 and return 202 with
+   `{"status":"PENDING_PUBLICATION"}`. New evidence becomes visible after the TL seals it.
+   For an identical eligible result, return 204 without another event. After a timeout, GET
+   before retrying. A fresh GET supplies the ETag for the next write.
+
+### 7.5 Discovery after an update
+
+A public feed, Finder or catalog MUST derive discoverable fields from the published event-time
+snapshot. It MUST NOT join old events to today's mutable management data or expose accepted but
+unpublished values. For legacy events, omit unavailable annotations. On `AGENT_UPDATED`, replace
+the registration's projected endpoints and invalidate any changed catalog representation's ETag.
+Use the applicable published event time for `updatedAt`. Distinguish same-protocol services by URL
+and keep each metadata URL with its service. A valid HTTP-only snapshot clears earlier A2A/MCP
+results. A malformed update or failed read MUST NOT be interpreted as an authoritative empty result.
+
+Preserve the established discovery identifier across renames, adoption, restarts and cold rebuilds.
+A feed used for cold rebuild MUST supply the established mapping if consumers cannot reproduce it
+from immutable registration history. Bind new identifiers to the registration independently
+of its display text. Apply snapshots by registration ID in TL order, including during replay or
+rebuild. Consumers MUST handle versionless registrations and exclude retired deployments.
+
 ## 8. RA key management
 
 | Principle | Rule |
@@ -355,7 +452,8 @@ A conformant ANS-1 implementation:
 2. Enforces the domain proof, admission and DNS gates (§4) and the ANSName uniqueness and coexistence rules in [ANS-2 §2.3](ans-2-versioned-naming.md#23-coexistence).
 3. Supports identity BYOC and registrations without identity credentials, including later addition or removal (§7.2). Any private identity issuance requires a valid CSR.
 4. Never generates, holds, or accesses an agent's private key.
-5. Publishes activation, credential changes and revocation under §6 and applies the recovery and expiry rules in §7.3.
+5. Publishes activation, credential changes, profile and endpoint updates and revocation under §6 and applies the recovery and expiry rules in §7.3.
+6. Enforces conditional owner updates (§7.4) and derives public discovery from sealed snapshots (§7.5).
 
 ## 10. Security considerations
 
@@ -369,7 +467,7 @@ A domain transfer does not transfer the registration's history, the prior owner'
 | --- | --- | --- |
 | AHP unavailable for extended period | Certificates expire; TLS fails | The RA cannot auto-renew (the key holder controls its private keys). RA state is unchanged; the TL derives `WARNING` and then `EXPIRED` at read time from the sealed `expiresAt` |
 | TL unavailable during activation | The registration remains `PENDING_DNS` | Return `503 TL_UNAVAILABLE`. The AHP can retry `verifyDNS` (§4.3). |
-| TL unavailable after an accepted certificate change | The certificate change commits locally with its signed snapshot queued for delivery | Retry the original signed bytes unless revocation supersedes the renewal (§6.3). |
+| TL unavailable after an accepted credential, profile or endpoint change | The change commits locally with its signed snapshot queued for delivery | Retry the original signed bytes unless revocation supersedes the change (§§6.3, 6.5). |
 | TL unavailable during an identity-lane write (ANS-0) | The write fails closed | Return `503 TL_UNAVAILABLE`. |
 
 ## Appendix A: Worked examples (non-normative)

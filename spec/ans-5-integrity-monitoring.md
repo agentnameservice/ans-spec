@@ -64,13 +64,18 @@ releases, credential changes and publication under a newer event schema. Monitor
 | **DNS pointer** | Authoritative DNS query for the records emitted per ANS-3, with DNSSEC validation when the zone is signed | Records exist, content matches TL-sealed expected values, and DNSSEC validates (when signed) | Always (against the record set the registration's discovery profiles emit, [ANS-3 §6](ans-3-dns-publication.md#6-discovery-profiles)) |
 | **Server Certificate match** | TLS handshake to the operational endpoint, extract certificate fingerprint | The presented leaf matches a currently authorized server fingerprint | When the anchor profile ties to TLS (FQDN; `did:web` resolved domain) |
 | **Identity Certificate match** | Verify identity certificate fingerprint against TL-sealed value (see §4 note below) | Fingerprint matches | When an Identity Certificate is available for verification |
-| **Schema integrity** | Fetch each endpoint's `metaDataUrl`, hash the document | Hash matches the protocol-keyed entry in the TL `attestations.metadataHashes` map (e.g. `metadataHashes["A2A"]`) | Only when per-endpoint `metaDataHash` values were submitted at registration |
+| **Schema integrity** | Fetch the metadata URL for the selected service in the latest sealed snapshot and hash the bytes | For a V3 endpoint snapshot, membership in the accepted set for that exact `(protocol, agentUrl, metaDataUrl)` under ANS-6 §4.4. For legacy evidence, check the unambiguous protocol entry | For each location with a declared digest |
 | **Principal binding (ENS_ENSIP25)** | Resolve ENS name; verify `agent-registration[<registry>][<tokenId>]` text record; verify ERC-8004 registration file lists the ENS name | Both directions agree | Only when `principalBinding.type` is `ENS_ENSIP25` |
 | **Principal binding (ENS_ENSIP26)** | Resolve the ENS name from the agent's principal binding; verify its `agent-endpoint[ans]` text record (ENSIP-26) names the linked registration in URI form (`ans://…`) | Record matches the ANSName of the linked ACTIVE registration | Only when `principalBinding.type` is `ENS_ENSIP26` |
 | **Principal binding (DID_WEB)** | Fetch `/.well-known/did.json` from the declared domain | DID document exists with a valid verification method | Only when `principalBinding.type` is `DID_WEB` |
 | **Principal binding (LEI)** | Verify vLEI credential signature against the issuing entity's registered key (Option A) or against the LOU's custom field signature (Option B) per the [lei profile](identity-profiles/lei.md) | Signature valid and LEI ACTIVE in GLEIF database | Only when `principalBinding.type` is `LEI` |
 | **Principal binding (BIOMETRIC_HASH)** | Verify the biometric credential against the declared verifier's public key. The raw biometric data is never transmitted; only a hash or zero-knowledge proof | Credential verifies and matches the registered binding | Only when `principalBinding.type` is `BIOMETRIC_HASH` |
 | **On-chain identity (ERC-8004)** | Verify agentId ownership on the Identity Registry, check Reputation Registry for active feedback | Owner address matches `principalBinding.identifier` | Only when `onChainId` references an ERC-8004 registration |
+
+An empty or missing commitment supplies no integrity result for that location. Sibling locations
+and cached DNS hashes cannot authorize an unlisted digest. Apply the DNS-AID cutover rules to
+the event format being monitored. A failed fetch produces `Unreachable`. A fetched document
+outside the selected set produces `Mismatch`.
 
 On a shared host, compare the record value sealed for the registration being checked.
 In a versionless `_ans` or `_ans-badge` record, the `version` field must be absent.

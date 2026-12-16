@@ -1,0 +1,81 @@
+{
+  "verifyAt": "2026-12-14T12:00:00Z",
+  "documents": {
+    "oldV1": "{\"release\":\"1.0\"}",
+    "newV1": "{\"release\":\"1.1\"}",
+    "v2": "{\"release\":\"2.0\"}"
+  },
+  "raPublicKeySpkiBase64": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEq6b8cFliitYr/hKnViiPi0GfqCt9kZZnGtC76yxkSTehDk/o2aCzM4pZiKeVKz7UABRPmIkXOWTUxvH/8hTf7A==",
+  "tlPublicKeySpkiBase64": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEg9Fu3DJXpeIE7PEgp1fsXXQINggqJSNfTdppLDhE7gwmBopHsTkhZvkYjW+rKaatPF+a+XCc2XA8B8NGMhxing==",
+  "ingest": {
+    "method": "POST",
+    "path": "/v3/internal/agents/event",
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Signature": "eyJhbGciOiJFUzI1NiIsImtpZCI6InJhLWV4YW1wbGUtMSIsInJhaWQiOiJyYS1leGFtcGxlIiwidGltZXN0YW1wIjoxNzk3MjQ5NjAwLCJ0eXAiOiJKV1QifQ..w6JBelWbgg2Nn74wJE33pPAQ6kSyRSUDRhsDnXnNk1wAtG_lP3q9p9k9sKGR3fvL4sfttUYhXhHc_q9jpK5AEw"
+    },
+    "body": {
+      "ansId": "550e8400-e29b-41d4-a716-446655440000",
+      "ansName": "ans://v1.0.0.agent.example.com",
+      "eventType": "AGENT_UPDATED",
+      "raId": "ra-example",
+      "issuedAt": "2026-11-30T12:00:00Z",
+      "timestamp": "2026-12-14T12:00:00Z",
+      "expiresAt": "2027-06-01T00:00:00Z",
+      "agent": {
+        "host": "agent.example.com",
+        "name": "Support",
+        "description": "Support agent",
+        "version": "1.0.0"
+      },
+      "attestations": {
+        "domainValidation": "ACME-DNS-01",
+        "serverCerts": [
+          {
+            "fingerprint": "SHA256:1212121212121212121212121212121212121212121212121212121212121212",
+            "type": "X509-DV-SERVER",
+            "notAfter": "2027-06-01T00:00:00Z"
+          }
+        ],
+        "identityCerts": [],
+        "dnsRecordsProvisioned": [
+          {
+            "name": "agent.example.com",
+            "type": "SVCB",
+            "data": "1 . alpn=a2a port=443 key65400=https://agent.example.com/v1/card.json key65402=a2a"
+          },
+          {
+            "name": "agent.example.com",
+            "type": "SVCB",
+            "data": "1 . alpn=a2a port=443 key65400=https://agent.example.com/v2/card.json key65402=a2a"
+          },
+          {
+            "name": "_ans-badge.agent.example.com",
+            "type": "TXT",
+            "data": "v=ans-badge1; version=v1.0.0; url=https://tl.example.com/v1/agents/550e8400-e29b-41d4-a716-446655440000"
+          }
+        ],
+        "endpointMetadata": [
+          {
+            "protocol": "A2A",
+            "agentUrl": "https://agent.example.com/v1/a2a",
+            "metaDataUrl": "https://agent.example.com/v1/card.json",
+            "metaDataHashes": [
+              "SHA256:d0a706b4f3dcdb1cec4d908e5a8515eab77b575314a4f42721d6f87fb1aa6fd5",
+              "SHA256:162e7c637b00bc74afabeb42a6c46747192157aecafb041510873d0415225c65"
+            ]
+          },
+          {
+            "protocol": "A2A",
+            "agentUrl": "https://agent.example.com/v2/a2a",
+            "metaDataUrl": "https://agent.example.com/v2/card.json",
+            "metaDataHashes": [
+              "SHA256:68b7669ec8e4369ec57ecf8af740a8a972af945149734d77a98b52d1b5871bb8"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "statusTokenBase64": "0oRYLaMBJgN4IWFwcGxpY2F0aW9uL2Fucy1zdGF0dXMtdG9rZW4rY2JvcgRE3mxEbqBZAcyoAXgkNTUwZTg0MDAtZTI5Yi00MWQ0LWE3MTYtNDQ2NjU1NDQwMDAwAmZBQ1RJVkUDGmsf2kAEGmsf6FAFeB5hbnM6Ly92MS4wLjAuYWdlbnQuZXhhbXBsZS5jb20GgAeBogF4R1NIQTI1NjoxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyAm5YNTA5LURWLVNFUlZFUgmCpAFjQTJBAnggaHR0cHM6Ly9hZ2VudC5leGFtcGxlLmNvbS92MS9hMmEDeCZodHRwczovL2FnZW50LmV4YW1wbGUuY29tL3YxL2NhcmQuanNvbgSCWCDQpwa089zbHOxNkI5ahRXqt3tXUxSk9Cch1vh/sapv1VggFi58Y3sAvHSvq+tCpsRnRxkhV67K+wQVEIc9BBUiXGWkAWNBMkECeCBodHRwczovL2FnZW50LmV4YW1wbGUuY29tL3YyL2EyYQN4Jmh0dHBzOi8vYWdlbnQuZXhhbXBsZS5jb20vdjIvY2FyZC5qc29uBIFYIGi3Zp7I5DaexX7PivdAqKlyr5RRSXNNd6mLUtG1hxu4WEAbYILg5WWXSVZDydO4UyjltujeXVcpjrKpTQFWAWA7EVYYWdzJYQvOvTc+GqCLjJRlp5hWL2Jnpo8nsuWS3KGy"
+}

@@ -27,7 +27,7 @@ when a registration omits `discoveryProfiles` (or sends an empty array); an oper
 One SVCB row per endpoint, value composed in **ascending SvcParamKey order**:
 
 ```text
-1 . alpn={token} port={n} [key65400={metadataUrl}] [key65401={cap-sha256}] key65402={token} [key65409={wk-suffix}]
+1 . alpn={token} port={n} [key65400={metadataUrl}] key65402={token} [key65409={wk-suffix}]
 ```
 
 - `1 .` — SvcPriority `1` (ServiceMode), TargetName `.` (the origin — the owner name itself).
@@ -38,9 +38,9 @@ One SVCB row per endpoint, value composed in **ascending SvcParamKey order**:
   (http) when the URL omits one.
 - `key65400={metadataUrl}` (DNS-AID `cap`) — the endpoint's capability locator (`metadataUrl`),
   emitted **only** when the endpoint supplies one.
-- `key65401={cap-sha256}` (DNS-AID `cap-sha256`) — `base64url(raw SHA-256)` of the endpoint's
-  metadata document, derived from the endpoint's `metadataHash`. Absent when no hash is supplied
-  (or it is malformed).
+- For endpoint snapshots, the RA MUST omit `key65401` (DNS-AID `cap-sha256`). Accepted digests are carried by
+  the signed endpoint/location record. Legacy rows can carry the base64url encoding of a raw
+  32-byte digest in this key.
 - `key65402={token}` (DNS-AID `bap`) — the agent protocol, emitted on **every** row. It currently
   equals `alpn`, but DNS-AID consumers read `bap` as the authoritative agent-protocol field, so it
   is always present.
@@ -70,17 +70,16 @@ registry-sourced address hints go stale and are out of scope.
 - `port` ← the endpoint URL authority; `443` (https) / `80` (http) default. An out-of-range port is
   rejected at registration (`INVALID_ENDPOINT`).
 - `key65400` (cap) ← the endpoint's `metadataUrl`, emitted verbatim.
-- `key65401` (cap-sha256) ← the endpoint's `metadataHash` (`SHA256:<64 lowercase hex>`), converted
-  to `base64url(raw 32 bytes)`, no padding.
 - `key65409` (well-known) ← derived from the `metadataUrl` path, and only when the URL is exactly
   `https://{fqdn}/.well-known/{suffix}`: same scheme (https), same host as the agent FQDN
   (port-, case-, and trailing-dot-insensitive), and a single non-empty trailing path segment. Any
   other shape omits the SvcParam — the advertised well-known location is always derived from where
   the metadata document actually lives, never from the protocol.
 
-The `cap` / `cap-sha256` pair locates and digests the **per-endpoint** metadata document (the A2A
-AgentCard, the MCP ServerCard — DNS-AID's per-service capability descriptor), one descriptor per
-SVCB row.
+Two service paths can have the same protocol, port and even the same card. DNS only locates
+candidates. Preserve the complete service URL and its associated card URL together in signed
+evidence. Deduplicate identical DNS rows and resolve each service path against its own signed
+record. A consumer MUST NOT pair DNS locators with unrelated paths by order or port.
 
 ## 4. Required flag and TL seal
 
@@ -107,6 +106,14 @@ Each registered endpoint contributes an SVCB record. SVCB carries no software-ve
 The same record value can serve several registrations on one host. Use the badge locator and
 signed evidence to select a specific registration. On revocation, preserve any record value
 still in use or needed for activation under [ANS-3 §3](../ans-3-dns-publication.md#3-record-set-and-child-label-structure).
+
+When adopting endpoint snapshots, upgrade metadata consumers to verify the exact signed tuple before relying on
+overlap. Publish and verify the new SVCB rows alongside any distinct rows that existing clients
+still need. After sealing the transition, retire the old `key65401` rows only when no other live
+registration needs them, allowing their last advertised TTL and cached evidence to age out before
+depending on the new behavior. Historical signed rows remain verifiable as issued. A legacy
+policy requiring an authenticated DNS digest must still report its absence or mismatch. A V3
+consumer must not substitute a cached DNS digest for the signed set.
 
 ## 7. Coexistence and presentation safety
 
@@ -151,13 +158,11 @@ consults the default and stays pinned to `ANS_TXT`.
 ## 10. Object schemas (worked example)
 
 A multi-protocol agent — one A2A endpoint with a `/.well-known/` metadata document plus its hash,
-and one MCP endpoint with neither — at version `1.0.0`. The
-sample hash `SHA256:098d650cc6d280dee4c0f47489a75cf17b9bfbbae53051806d4e084108b2ff27` renders as the
-base64url digest below:
+and one MCP endpoint with neither — at version `1.0.0`. Its V3 SVCB rows carry the locators below.
 
 ```text
 ; one SVCB row per endpoint, at the bare FQDN, in endpoint order
-agent.example.com.            3600 IN SVCB  1 . alpn=a2a port=443 key65400=https://agent.example.com/.well-known/agent-card.json key65401=CY1lDMbSgN7kwPR0iadc8Xub-7rlMFGAbU4IQQiy_yc key65402=a2a key65409=agent-card.json
+agent.example.com.            3600 IN SVCB  1 . alpn=a2a port=443 key65400=https://agent.example.com/.well-known/agent-card.json key65402=a2a key65409=agent-card.json
 agent.example.com.            3600 IN SVCB  1 . alpn=mcp port=443 key65402=mcp
 
 ; shared badge record
@@ -165,6 +170,6 @@ _ans-badge.agent.example.com. 3600 IN TXT   "v=ans-badge1; version=v1.0.0; url=h
 ```
 
 The MCP row carries `alpn` / `port` / `bap` only: no `metadataUrl` means no `key65400` (cap) and no
-`key65409` (well-known), and no `metadataHash` means no `key65401` (cap-sha256). An off-`/.well-known/`
+`key65409` (well-known), and the endpoint snapshot omits `key65401` (cap-sha256). An off-`/.well-known/`
 `metadataUrl` (e.g. `https://agent.example.com/metadata/mcp.json`) would emit `key65400` but omit
 `key65409`. The sealed `dnsRecordsProvisioned[]` entry's `purpose` is `DISCOVERY` for the SVCB row.
