@@ -251,17 +251,13 @@ At `verificationTime` with revision 3 enabled, the first request succeeds and re
 | `X-ANS-Status-Token` field value | 532 |
 | HTTP/1.1 header section, including field names, separators and terminating CRLF | 12,066 |
 
-Apache HTTP Server 2.4.67 returned HTTP 400 at its default field limit before this request
-reached the upstream. With `LimitRequestFieldSize 16400`, the same TLS proxy forwarded the
-fields intact, the verifier accepted the request, and replay returned HTTP 401. Repeating
-the test with an ML-DSA-44 issuer produced a 3,995-octet leaf and a 13,220-octet proof,
-with the same results. In both cases the protected header includes the public key twice,
-once in `jwk.pub` and once in the certificate.
+In a second test, a leaf signed by an ML-DSA-44 issuer measured 3,995 octets and produced
+a 13,220-octet `DPoP` field. Both proofs carry the subject public key twice in the protected
+header, once in `jwk.pub` and once in the certificate.
 
-The [nginx core module](https://nginx.org/en/docs/http/ngx_http_core_module.html#large_client_header_buffers)
-documents a default of `large_client_header_buffers 4 8k`. A single request header field must
-fit in one buffer or nginx returns HTTP 400. Check both per-field and total header limits at
-every hop with representative certificates, receipt paths and OAuth tokens.
+A gateway can reject the request before it reaches the verifier if either the `DPoP` field or
+the complete header section exceeds its configured limit. Check both limits at every hop with
+representative certificates, receipt paths and any OAuth access token.
 
 ## A.9 Selecting a revision from sealed metadata
 
