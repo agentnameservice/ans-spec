@@ -642,19 +642,29 @@ MUST document the choice.
 
 ### 7.2 Proof format
 
-The `DPoP` header contains a compact JWS as defined by RFC 9449 §4.2. Its protected JOSE
-header MUST contain exactly these four parameters.
+The proof is a compact JWS in the `DPoP` request header (RFC 9449 §4.2). The protected header MUST
+contain exactly the following four parameters.
 
 | Parameter | Value |
 | --- | --- |
 | `typ` | `dpop+jwt` |
-| `alg` | `ES256` (the only accepted algorithm) |
-| `jwk` | The bare public key: exactly `{kty: "EC", crv: "P-256", x, y}` with full-width (32-byte) base64url coordinates. Required by RFC 9449 §4.2; MUST NOT carry any other member — a private-key `d` fails closed |
+| `alg` | The single algorithm specified below for the selected revision |
+| `jwk` | The public signing key, with exactly the members specified for that revision |
 | `x5c` | Exactly one entry: the caller's Identity Certificate, standard-base64 DER (RFC 7515 §4.1.6) |
 
-The P-256 public key in `x5c[0]` MUST equal the `jwk`, including both coordinates.
-The proof carries only the leaf. The current status token identifies which registration
-authorizes it (§7.5).
+| Method B revision | Protected `alg` | Exact public JWK | JWS signature (before base64url encoding) |
+| --- | --- | --- | --- |
+| 1 and 2 | `ES256` | `kty: "EC"`, `crv: "P-256"`, `x`, `y`. Each coordinate decodes to 32 bytes. | 64 bytes, the concatenated `R` and `S` per RFC 7518 §3.4 |
+| 3 | `ML-DSA-44` | `kty: "AKP"`, `alg: "ML-DSA-44"`, `pub`. The public key decodes to 1,312 bytes. | 2,420-byte pure ML-DSA-44 signature over the JWS Signing Input, with an empty context, per RFC 9964 §5 |
+
+JWK binary members use unpadded base64url. Verifiers MUST reject duplicate or extra header or JWK members,
+including private key material, and MUST compare the JWK with the leaf's subject public key
+before verifying the JWS. For revisions 1 and 2 compare both P-256 coordinates. For revision 3 require
+the RFC 9881 `id-ml-dsa-44` SubjectPublicKeyInfo (OID `2.16.840.1.101.3.4.3.17`, absent
+parameters) and compare the 1,312 octets of its octet-aligned `subjectPublicKey` BIT STRING
+byte-for-byte with decoded `pub`. The CA's signature algorithm is independent of the subject key.
+An issuing chain in `x5c` or a library-added `kid` in the JWK fails every revision.
+The verified status token identifies which registration authorizes the leaf (§7.5).
 
 The payload claims:
 
@@ -665,15 +675,22 @@ The payload claims:
 | `iat` | Issue time, Unix seconds |
 | `jti` | Unique proof ID, at most 128 bytes. Signers SHOULD use at least 96 bits of randomness |
 | `ath` | Only when the request presents an access token: `base64url(SHA-256(token))` (§7.8) |
-| `ans_profile` | Positive JSON integer. Omitted or `1` means the legacy URI-bound profile. Revision `2` must be explicit (§7.12) |
-| `ans_agent_id` | Revision 2 requires the registration's UUID as a JSON string. It must identify the same registration as the signed status token |
-| `ans_status_digest` | Revision 2 requires the unpadded base64url SHA-256 digest of the exact COSE bytes carried in `X-ANS-Status-Token`, after base64 decoding |
+| `ans_profile` | Positive JSON integer. Omitted or `1` means the legacy URI-bound profile. Revisions `2` and `3` must be explicit (§7.12) |
+| `ans_agent_id` | Revisions 2 and 3 require the registration's UUID as a JSON string. It must identify the same registration as the signed status token |
+| `ans_status_digest` | Revisions 2 and 3 require the unpadded base64url SHA-256 digest of the exact COSE bytes carried in `X-ANS-Status-Token`, after base64 decoding |
 | `ans_content_digest` | REQUIRED. `base64url(SHA-256(content))`, without padding, over the request content defined by RFC 9110 §6.4: after transfer-coding removal, with any content coding still applied. Requests without content carry the digest of the empty octet string (§7.13) |
 
 Verifiers MUST ignore payload claims they do not understand, as required by
 [RFC 7519 §4](https://www.rfc-editor.org/rfc/rfc7519#section-4), while enforcing every claim
-defined by the supported profile revision. Only the header is closed. Verifiers MUST bound the
-proof's size before parsing.
+defined by the supported profile revision. Only the header is closed.
+
+Before decoding, the verifier MUST bound the compact JWS field value in ASCII octets by the
+largest limit enabled at the endpoint. Before parsing the certificate or verifying a signature,
+enforce the selected revision's limit. Revisions 1 and 2 retain their deployment bounds.
+The revision 3 compact JWS MUST NOT exceed 16,384 octets.
+Revision 3 signers MUST check the encoded size before sending. Allow for field framing and
+the complete header section, including SCITT evidence and any access token, at every hop.
+See the [gateway measurements](examples/ans-6-examples.md#a8-revision-3-through-a-gateway).
 
 ### 7.3 `htu` normalization
 
@@ -692,14 +709,17 @@ The callee MUST verify all of the following before processing the request.
 
 1. Accept exactly one `DPoP` header. Reject duplicate `Authorization`, `X-SCITT-Receipt` or
    `X-ANS-Status-Token` headers. Enforce the size bounds and protected header in §7.2.
-2. Require the claims for the selected profile revision (§7.12). Verify the JWS signature
-   with the P-256 key common to the JWK and the leaf.
+2. Read `ans_profile` as an untrusted selector. Reject duplicate claim names, malformed
+   selectors and revisions outside the endpoint's enabled set (§7.12). Require that revision's
+   claims, algorithm, JWK, leaf key and signature encoding (§7.2), then verify the JWS with
+   the key common to the JWK and the leaf.
 3. Match `htm` to the request method and `htu` to the normalized external target (§7.3, §7.7).
    Enforce the access-token binding when present (§7.8).
 4. Require `iat` to be within the callee's freshness window in either direction (default
    120 seconds). Require a nonempty `jti` within the size limit.
 5. Verify the status token, the receipt where required, and the registration and certificate
-   bindings for this revision (§7.5).
+   bindings for this revision (§7.5). Enforce the permitted revisions for the authenticated
+   registration (§7.12).
 6. Once the caller's registration and signing certificate have been verified, hash the request
    content and compare it with `ans_content_digest`, including for empty content (§7.13).
 7. Once the other checks succeed, accept the proof only if its `jti` can be consumed exactly
@@ -707,7 +727,7 @@ The callee MUST verify all of the following before processing the request.
 
 ### 7.5 Binding to the ANS identity
 
-For either revision, verify the TL's signature, the status and freshness of the token, and
+For every revision, verify the TL's signature, the status and freshness of the token, and
 the proof signature. The SHA-256 fingerprint of the full `x5c[0]` leaf MUST appear in the
 token's `validIdentityCerts`; a server-certificate entry cannot authorize a caller. The leaf
 itself must be within its validity period (`notBefore ≤ now ≤ notAfter`). A receipt, when presented, MUST verify
@@ -718,12 +738,12 @@ Derive the registered FQDN from the verified ANSName under ANS-2. A DNS SAN of t
 cover that FQDN. When a receipt is supplied, its registered host MUST also agree. Apply
 the ANS URI consistency check in §6.1 if an ANS URI is present. The leaf MUST meet the
 Method B signing-purpose rules in
-[ANS-2 §3](ans-2-versioned-naming.md#3-the-identity-certificate). An admitted P-256 signing
+[ANS-2 §3](ans-2-versioned-naming.md#3-the-identity-certificate). An admitted signing
 leaf can establish possession without the TLS `clientAuth` EKU. The TL's signed credential
 binding supplies ANS trust; the relying party does not need to build the issuer's chain or
 query its revocation service to verify the proof.
 
-**Revision 2.** The signed `ans_agent_id` MUST identify the same UUID as the token's `agentId`.
+**Revisions 2 and 3.** The signed `ans_agent_id` MUST identify the same UUID as the token's `agentId`.
 Verify `ans_status_digest` against the token presented with this request. Together these
 claims state which registration the caller is using and bind the proof to that particular
 statement of its status. Replacing the evidence with another registration's token must fail
@@ -790,6 +810,10 @@ rejected, and a presented token without a matching `ath` is rejected. A proof mi
 token (the pure-ANS mode) carries no `ath`, which is itself RFC-conformant — `ath` is required
 only when a token is presented.
 
+For revision 3, compute the SHA-256 JWK thumbprint over the RFC 7638 serialization of the
+AKP members in the order `alg`, `kty`, `pub` (RFC 9964 §6). A caller changing keys needs
+an access token bound to the new thumbprint.
+
 The `cnf.jkt` comparison cannot be skipped: `ath` hashes a value the presenter already holds, so
 a thief with the token bytes mints a fresh proof with a matching `ath` under **its own** key. Only
 the thumbprint comparison proves the token was issued to the key that signed this proof. Callers
@@ -799,14 +823,14 @@ the header, they MUST read identical bytes — one parser, not two.
 
 ### 7.9 RFC 9449 conformance notes
 
-- Proofs are wire-conformant RFC 9449 DPoP: a textbook DPoP verifier accepts them. ES256-only is
-  a restriction [RFC 9449 §4.3](https://www.rfc-editor.org/rfc/rfc9449#section-4.3) item 5
-  permits a deployment to impose. The closed header set of §7.2 is a deliberate **deviation**,
+- The compact proof uses the RFC 9449 wire format. Verifying it requires support for the
+  revision's signing algorithm and JWK type. Pinning one algorithm per revision follows
+  [RFC 9449 §4.3](https://www.rfc-editor.org/rfc/rfc9449#section-4.3) item 5.
+  The closed header set of §7.2 is a deliberate **deviation**,
   not a permitted restriction: RFC 9449 §4.2 allows additional header parameters and
   [RFC 7515 §4](https://www.rfc-editor.org/rfc/rfc7515#section-4) requires ignoring unrecognized
   ones, so an ANS-6 verifier rejects some RFC-conformant proofs (one carrying a library-added
-  `kid`, for example). Interoperability is asymmetric by choice — ANS-6 proofs validate anywhere,
-  but an ANS-6 verifier is stricter than the RFC; §11.9 is the rationale and §7.12 is how the
+  `kid`, for example). Section 11.9 gives the rationale and §7.12 is how the
   profile evolves under that strictness. Skipping `x5c` chain validation in favor of the §7.5
   status-token binding and validity check is likewise a deviation from
   [RFC 7515 §4.1.6](https://www.rfc-editor.org/rfc/rfc7515#section-4.1.6).
@@ -814,9 +838,9 @@ the header, they MUST read identical bytes — one parser, not two.
   tight `iat` window plus single-use `jti` bounds replay equivalently, without the extra round
   trip. A callee MAY additionally demand nonces per the RFC; that is a private agreement between
   peers, outside this profile.
-- COSE artifacts (receipt, status token) use IEEE P1363 signatures; the DPoP proof, being JWS,
-  also uses the fixed-width `R || S` form per RFC 7518 §3.4. Implementations bridging to DER-based
-  APIs convert accordingly.
+- The ES256 receipt, status token and revision 1 and 2 proofs use fixed-width `R || S`
+  signature encoding. Revision 3 uses the ML-DSA-44 signature encoding in §7.2. Section 11.12
+  describes which parts of the exchange still depend on classical signatures.
 
 ### 7.10 What Method B gives up relative to Method A
 
@@ -847,8 +871,8 @@ Method A (or both — the methods are not mutually exclusive on one callee).
 | Duplicate `DPoP` / `Authorization` / SCITT header | Reject |
 | Request authority outside the trusted set | Reject |
 | Proof oversize, malformed, wrong `typ`/`alg`, extra header params, `d` in `jwk` | Reject |
-| `ans_profile` malformed or unsupported | Reject |
-| `x5c` count ≠ 1, non-P-256 leaf, certificate expired or not yet valid, `jwk` ≠ certificate key | Reject |
+| `ans_profile` ambiguous, malformed, unsupported or disallowed by peer policy | Reject |
+| `x5c` count ≠ 1, wrong leaf key for revision, certificate expired or not yet valid, `jwk` ≠ certificate key | Reject |
 | Signature invalid | Reject |
 | `htm`/`htu` mismatch | Reject |
 | `ath` without token, token without `ath`, or hash mismatch | Reject |
@@ -857,27 +881,53 @@ Method A (or both — the methods are not mutually exclusive on one callee).
 | Missing status token (or missing receipt where required) | Reject — §10 requires this evidence, and the absence may be an intermediary stripping headers (§9.7) |
 | Status token invalid, stale, or registration status ineligible | Reject (expired: §9.4) |
 | Fingerprint absent from `validIdentityCerts`, invalid name or certificate purpose for the selected revision, or disagreement between artifacts | Reject |
-| Revision 2 registration ID or status-token digest missing, malformed or mismatched | Reject |
+| Revision 2 or 3 registration ID or status-token digest missing, malformed or mismatched | Reject |
 | `jti` already seen; replay cache full or erroring | Reject (fail closed) |
 
 ### 7.12 Profile evolution
 
-An absent `ans_profile` or an explicit `1` identifies revision 1. Revision 2 uses `ans_profile: 2`
-and the two additional signed claims in §7.2. Both revisions use `typ: dpop+jwt` and the same
-request, token, freshness and replay checks. The DPoP revision is independent of the management
-API and the TL event schema.
+An absent `ans_profile` or an explicit `1` identifies the legacy URI-bound ES256 profile.
+Revision 2 uses ES256 and requires the signed registration ID and status-token digest in §7.2.
+Optional revision 3 requires those same claims and ML-DSA-44. Every revision uses
+`typ: dpop+jwt` and the same request, freshness and replay checks. The DPoP revision is
+independent of the management API and TL event schema.
 
 The caller and callee MUST select permitted revisions using trusted configuration for the
-peer or an authenticated capability advertisement pinned to that peer. Configuration alone
-is sufficient. A deployment requiring revision 2 MUST reject an absent or lower revision.
-A caller MUST NOT retry under revision 1 because of a missing advertisement, stripped
-evidence, rejection or timeout.
+peer or an authenticated capability advertisement pinned to that peer. Legacy peers may use
+revision 1 by explicit policy for an existing URI-bound credential dedicated to one
+registration. A URI-independent or shared credential requires revision 2 or 3. A callee
+that cannot establish a dedicated legacy binding through its trusted policy MUST reject
+revision 1. A caller MUST NOT fall back to revision 1 after a rejection, timeout or missing
+evidence. A callee MUST enforce any minimum for the authenticated caller even when its
+status token lists multiple certificates.
 
-Legacy peers may continue to use revision 1 by explicit policy for an existing URI-bound
-credential dedicated to one registration. A URI-independent or shared credential requires
-revision 2. A callee that cannot establish a dedicated legacy binding through its trusted
-policy MUST require revision 2. A peer which implements only revision 1 cannot authenticate
-a revision 2 proof.
+**Selecting revision 3.** Before minting a proof, a caller enabling revision 3 MUST obtain
+the callee's accepted revisions from one of the following sources. Caller policy identifies
+the intended callee by trusted TL, registration ID, protocol and HTTPS target independently
+of the advertisement. Verify the callee's identity and live Server Certificate against that
+registration under §5 before sending the protected request.
+
+- **Provisioned agreement.** The operator configures the accepted revisions for that peer,
+  protocol and target and distributes changes through the same authenticated channel.
+- **Sealed endpoint metadata.** If the protocol permits JSON extensions, the callee MAY
+  publish a top-level `ans_dpop` object in its registered endpoint metadata (§A.9 in the
+  [worked examples](examples/ans-6-examples.md#a9-selecting-a-revision-from-sealed-metadata)).
+  Verify the callee's receipt and unexpired, eligible status token under the expected TL.
+  Require the expected registration ID, matching ANSNames and the live TLS binding in §5.2.
+  The artifacts can be prefetched from the TL. Before using the advertisement, match the
+  SHA-256 digest of the exact document bytes to the signed metadata hash for that protocol
+  under §4.4. Require `htu` to equal the intended normalized §7.3 target and `revisions` to
+  be a nonempty array of distinct positive JSON integers. Reject duplicate JSON member names.
+  Cached bytes remain usable only while the verified digest, token validity and peer,
+  protocol and target bindings hold. A changed document needs signed evidence for its new digest.
+
+Select the highest mutually supported revision that local policy permits. If the configured
+source is missing or invalid, the intersection is empty, or the selected credential is
+unavailable, the caller MUST stop. A missing advertisement, stripped evidence, HTTP error
+(including an oversized header), or timeout MUST NOT trigger a retry under a lower revision
+or a switch of method or source. A retry under the selected revision needs a fresh proof.
+The advertisement describes what the callee accepts on that target. A caller's own
+`ans_dpop` advertisement cannot set or lower another callee's policy for that caller.
 
 ### 7.13 Request-content binding
 
@@ -994,6 +1044,18 @@ An empty identity set prevents caller authentication. An empty server set preven
 authenticating the service and makes the registration ineligible until a valid replacement
 is published. Registration revocation withdraws all bindings permanently.
 
+For a planned move to revision 3, enable verification and check field limits across the
+callee's replicas and gateways before advertising it. Add the ML-DSA-44 Identity Certificate
+and wait for current signed evidence listing its fingerprint. Switch to fresh revision 3
+proofs bound to that token, then retire the old leaf under
+[ANS-1 §7.2](ans-1-registration.md#72-managing-certificate-bindings). During overlap, a callee
+requiring revision 3 for that caller MUST reject ES256 proofs even if the old leaf is listed.
+
+If the old P-256 key is compromised, retire every leaf using that key in each affected
+registration and role immediately. A retirement accepted for publication can take time to
+seal, and peers with earlier evidence can still accept the old key within §11.1's limits.
+A callee can enforce its revision 3 minimum during that window.
+
 ## 9. Failure handling
 
 ### 9.1 DNS lookup failure (badge tier)
@@ -1104,16 +1166,23 @@ A conformant ANS-6 caller:
    over the content it transmits, including empty content.
 7. Enforces single-valued security headers in both directions (§4.6).
 
-A conformant implementation of either role passes the profile's conformance vectors. The vector
+A conformant implementation passes the conformance vectors for its role and supported revisions. The vector
 suite MUST include the §7.2 negative cases — a library-added `kid`, a multi-entry `x5c`, a
-`jwk` carrying members beyond the four, a `d` in the `jwk` — and these payload cases:
+`jwk` carrying members beyond those for its revision, a `d` in the `jwk` — and these payload cases:
 
 - An unknown payload claim is ignored; an otherwise-valid proof still verifies.
 - An absent `ans_profile` and an explicit `ans_profile: 1` both select revision 1; malformed
   values and unsupported revisions reject. A peer requiring revision 2 rejects both legacy forms.
-- Revision 2 accepts an otherwise eligible imported leaf with DNS coverage and no ANS URI.
+- Revisions 2 and 3 each accept an otherwise eligible imported leaf with DNS coverage and no ANS URI.
   A missing registration ID, substituted status token, wrong-host or CN-only leaf, conflicting
   ANS URI, or replay fails. This includes substitution when two registrations share a leaf.
+- At the fixture clock a revision 3 verifier accepts the [signed revision 3 request](examples/ans-6-revision-3.json)
+  once. Replacing its token with a different valid token for the same registration requires a
+  new proof. Reject ML-DSA-44 labeled revision 2, ES256 labeled revision 3, an AKP `alg` or
+  `pub` mismatch, an incorrect signature length, and revisions below a configured minimum of 3.
+- A changed metadata digest, registration, protocol or target, or a missing configured
+  advertisement, prevents selection from that advertisement. Exercise gateway limits with
+  the complete request. A rejected oversized proof cannot consume a replay-cache entry.
 - With mTLS, a TLS client leaf covering both registered hosts authenticates only for the
   selected registration that lists it. An untrusted issuer, a server-only EKU, or stale
   evidence on a resumed connection fails.
@@ -1242,6 +1311,19 @@ omits the claim produces a malformed proof. As with paths (§7.3) and authoritie
 verifier checks what the caller signed. Transfer framing may change without altering content,
 but intermediaries must preserve the content octets (§7.13).
 
+### 11.12 Post-quantum scope of revision 3
+
+ML-DSA-44 protects the caller's per-request signature. A recorded proof expires under §7.4
+and remains subject to single-use replay protection. The risk from a compromised or forgeable
+P-256 request key is the creation of fresh proofs while peers still authorize that key.
+
+The status token authorizes the signing leaf. An adversary able to forge the TL's ES256
+signature could issue a token for a victim registration that authorizes the adversary's own
+ML-DSA-44 leaf, then sign a fresh proof with that key. Authentication also depends on the
+receipt signature, the RA's trust in the issuing CA at admission, server TLS and the trust
+source used to select a revision. Revision 3 alone cannot provide end-to-end post-quantum
+authentication.
+
 ## Appendix A: Worked examples
 
 Non-normative worked examples (`_ans-badge` record, receipt and status-token structures, root-key
@@ -1259,6 +1341,8 @@ line, a complete Method-B request/response exchange) live at
 - [RFC 9449](https://www.rfc-editor.org/rfc/rfc9449): OAuth 2.0 Demonstrating Proof of Possession (DPoP).
 - [RFC 7515](https://www.rfc-editor.org/rfc/rfc7515): JWS (`x5c` header, compact serialization).
 - [RFC 7517](https://www.rfc-editor.org/rfc/rfc7517) / [RFC 7518](https://www.rfc-editor.org/rfc/rfc7518): JWK and JWA (EC keys, ES256).
+- [RFC 9964](https://www.rfc-editor.org/rfc/rfc9964) defines ML-DSA signatures and AKP keys for JOSE, including JWK thumbprints.
+- [RFC 9881](https://www.rfc-editor.org/rfc/rfc9881) defines ML-DSA identifiers and public key encoding for X.509.
 - [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519): JWT claims and handling of unrecognized claims.
 - [RFC 7638](https://www.rfc-editor.org/rfc/rfc7638): JWK thumbprint (`cnf.jkt`).
 - [RFC 9162](https://www.rfc-editor.org/rfc/rfc9162): Merkle tree hashing and inclusion proofs.

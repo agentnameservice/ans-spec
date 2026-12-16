@@ -119,13 +119,19 @@ The RA MUST publish its supported keys, issuers, and policy for unavailable issu
 | --- | --- |
 | Server TLS | The key, Key Usage and Extended Key Usage (EKU) must permit TLS server authentication. |
 | ANS-6 Method A (mTLS caller) | The key and its extensions must permit TLS client authentication under the peer's TLS policy. The peer must trust the chain for that purpose. |
-| ANS-6 Method B (DPoP caller) | P-256 signing key for ES256. If Key Usage is present, it must include `digitalSignature`. EKU may be absent or include `anyExtendedKeyUsage`, `serverAuth`, or `clientAuth`. |
+| ANS-6 Method B (DPoP caller) | P-256 for ES256 (revisions 1 and 2), or ML-DSA-44 for revision 3 ([ANS-6 §7.2](ans-6-agent-authentication.md#72-proof-format)). If Key Usage is present, it must include `digitalSignature`. EKU may be absent or include `anyExtendedKeyUsage`, `serverAuth`, or `clientAuth`. |
 
 For Method B, the owner authorizes the request-signing key by registering the leaf for
 identity use. The verifier checks that binding in the TL's signed status token. A leaf
 with only `serverAuth` can identify the key, subject to any issuer restrictions on key
 reuse. The ANS binding does not extend the certificate's permitted purposes under
 [RFC 5280 §4.2.1.12](https://www.rfc-editor.org/rfc/rfc5280#section-4.2.1.12).
+
+An RA supporting ML-DSA-44 for Method B MUST check the imported or issued leaf's subject
+public key against the RFC 9881 encoding in ANS-6 §7.2 at registration and on replacement.
+If it offers private issuance for this key type, it MUST verify the ML-DSA-44 CSR signature
+and require the issued leaf to contain the same public key. Method A and server TLS retain
+their own key and certificate requirements.
 
 A certificate with a SPIFFE URI and a matching DNS SAN can qualify. Its trust-domain name does not supply DNS coverage. Peers using an X.509-SVID for mTLS must also validate it under their SPIFFE trust policy. A certificate acceptable under the RA's admission policy can still be unsuitable for a particular peer or method.
 
