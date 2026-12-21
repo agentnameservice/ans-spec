@@ -18,48 +18,38 @@ class OutboundRegistrationTest(unittest.TestCase):
         self.event = json.loads(EXAMPLE.read_text())["ingest"]["body"]
         self.evidence = self.event["attestations"]
 
-    def test_outbound_snapshot_requires_caller_list(self):
-        EVENT.validate(self.event)
-        del self.evidence["outboundIdentityCerts"]
+    def test_outbound_snapshots_use_identity_certs_without_server_certs(self):
+        self.assertNotIn("serverCerts", self.evidence)
         for kind in ("AGENT_REGISTERED", "AGENT_RENEWED", "AGENT_UPDATED", "AGENT_DEPRECATED"):
             with self.subTest(kind=kind):
-                event = dict(self.event, eventType=kind)
+                event = dict(self.event, eventType=kind, attestations=self.evidence.copy())
                 if kind == "AGENT_RENEWED":
                     event["renewalStatus"] = "SUCCESS"
+                EVENT.validate(event)
+                event["attestations"]["serverCerts"] = []
+                self.assertFalse(EVENT.is_valid(event))
+                del event["attestations"]["serverCerts"]
+                del event["attestations"]["identityCerts"]
                 self.assertFalse(EVENT.is_valid(event))
 
-    def test_no_service_bindings_or_metadata(self):
+    def test_no_legacy_fields_endpoint_metadata_or_http_challenge(self):
         server = {
             "type": "X509-DV-SERVER",
             "fingerprint": "SHA256:" + "a" * 64,
             "notAfter": self.event["expiresAt"],
         }
-        identity = self.evidence["outboundIdentityCerts"]
+        identity = self.evidence["identityCerts"]
         for field, value in (
             ("identityCert", identity[0]),
             ("serverCert", server),
             ("validIdentityCerts", identity),
             ("validServerCerts", [server]),
-            ("serverCerts", []),
-            ("serverCerts", [server]),
-            ("identityCerts", []),
-            ("identityCerts", identity),
             ("metadataHashes", {"A2A": server["fingerprint"]}),
             ("domainValidation", "ACME-HTTP-01"),
         ):
             with self.subTest(field=field):
                 changed = {**self.evidence, field: value}
                 self.assertFalse(EVENT.is_valid(dict(self.event, attestations=changed)))
-
-    def test_service_can_retire_but_cannot_activate_without_a_server_binding(self):
-        self.evidence["identityCerts"] = self.evidence.pop("outboundIdentityCerts")
-        self.evidence["serverCerts"] = []
-        self.assertFalse(EVENT.is_valid(self.event))
-        self.event.update(eventType="AGENT_RENEWED", renewalStatus="SUCCESS")
-        self.event["expiresAt"] = self.event["timestamp"]
-        EVENT.validate(self.event)
-        self.evidence["outboundIdentityCerts"] = []
-        self.assertFalse(EVENT.is_valid(self.event))
 
     def test_badge_is_the_only_record(self):
         [badge] = self.evidence["dnsRecordsProvisioned"]
@@ -71,13 +61,13 @@ class OutboundRegistrationTest(unittest.TestCase):
                 self.assertFalse(EVENT.is_valid(self.event))
 
     def test_last_binding_can_be_retired_and_replaced(self):
-        bindings = self.evidence["outboundIdentityCerts"]
-        self.evidence["outboundIdentityCerts"] = []
+        bindings = self.evidence["identityCerts"]
+        self.evidence["identityCerts"] = []
         self.assertFalse(EVENT.is_valid(self.event))
         self.event.update(eventType="AGENT_RENEWED", renewalStatus="SUCCESS")
         self.event["expiresAt"] = self.event["timestamp"]
         EVENT.validate(self.event)
-        self.evidence["outboundIdentityCerts"] = [dict(bindings[0], fingerprint="SHA256:" + "b" * 64)]
+        self.evidence["identityCerts"] = [dict(bindings[0], fingerprint="SHA256:" + "b" * 64)]
         self.event["expiresAt"] = bindings[0]["notAfter"]
         EVENT.validate(self.event)
         del self.evidence["domainValidation"]

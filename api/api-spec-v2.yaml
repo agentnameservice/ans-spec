@@ -1019,11 +1019,10 @@ paths:
       tags: [Certificate Management]
       summary: Retire one server certificate binding
       description: |
-        Withdraw only this registration's server binding, including its last one.
+        Withdraw one server binding from this service. If retirement would
+        leave no server binding, the RA returns 409 without making a change.
+        Add a replacement first or revoke the registration.
         A known retired binding is idempotent. Current domain proof is not required.
-        Retiring the last server binding makes a service EXPIRED until a
-        replacement is published. An outbound-only registration has no such
-        binding to retire.
       operationId: retireServerCertificate
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
@@ -1038,7 +1037,8 @@ paths:
         '404':
           description: Unknown registration or fingerprint for this role
         '409':
-          description: Registration is terminal
+          description: |
+            Registration is terminal or this is the last server binding.
         '422':
           description: Invalid fingerprint
 

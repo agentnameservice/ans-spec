@@ -102,16 +102,17 @@ preserve the registration's ID, host and assigned name. Within one TL, an agent 
 badge or status token MUST identify a single registration. A later event for that
 registration may come from a different enrolled instance (§6), including its first V3 event.
 
-**Certificate lists.** Only a V3 `AGENT_REGISTERED` event with
-`outboundIdentityCerts` establishes an outbound-only caller. The TL MUST reject
-this field in new V1 and V2 events. It MUST enforce the lists in
-[ANS-1 §6](ans-1-registration.md#6-event-set) and reject a snapshot that mixes
-or switches forms, even after all certificates have been retired.
+**Certificate lists.** The activation event fixes the registration type. Registrations
+activated by V1 or V2 log events are services. In V3, `AGENT_REGISTERED` with a
+Server Certificate establishes a service. Identity Certificates alone establish an
+outbound-only caller.
+The TL MUST reject any V3 certificate snapshot that omits or empties `serverCerts`
+for a service or includes it for an outbound-only caller
+([ANS-1 §6](ans-1-registration.md#6-event-set)).
 
 For each outbound-only snapshot the TL MUST require `ACME-DNS-01` and exactly
 the [badge TXT record](ans-3-dns-publication.md#63-family-trust-records) for this
-host, name version and registration ID. It MUST reject endpoint metadata hashes
-and check `expiresAt` under [ANS-1 §7.3](ans-1-registration.md#73-expiry).
+host, name version and registration ID. It MUST reject endpoint metadata hashes.
 
 The RA applies the [name assignment rules in ANS-2 §2.3](ans-2-versioned-naming.md#23-coexistence).
 It may assign a previously activated versionless name to a new ID only after the log seals
@@ -119,7 +120,8 @@ It may assign a previously activated versionless name to a new ID only after the
 under the earlier ID.
 
 Each V3 agent event other than revocation carries the complete current attestation and
-expiry. For a new `AGENT_RENEWED`, the TL MUST require `renewalStatus: SUCCESS` before
+expiry. The TL MUST check `expiresAt` under [ANS-1 §7.3](ans-1-registration.md#73-expiry).
+For a new `AGENT_RENEWED`, the TL MUST require `renewalStatus: SUCCESS` before
 accepting the snapshot as current (§5.2). When a V3 snapshot carries forward an existing
 certificate, it preserves the recorded type, including `X509-DV-CLIENT` for a legacy
 Identity Certificate. A certificate change preserves the registration's deprecation.
@@ -252,10 +254,10 @@ that admission decision. Subsequent changes to other registrations do not alter 
 Older bindings carried forward retain their recorded facts. The token carries the
 fingerprint and type in the role-specific array defined by ANS-6.
 
-After `AGENT_REVOKED` seals, the TL MUST report `REVOKED`. Otherwise it MUST report
-`EXPIRED` as soon as a V3 snapshot seals with an empty `serverCerts` for a service
-or an empty `outboundIdentityCerts` for an outbound-only registration.
-A service with no identity bindings can still authenticate as a server.
+After `AGENT_REVOKED` seals, the TL MUST report `REVOKED`. For an unrevoked
+outbound-only registration, it MUST report `EXPIRED` as soon as a snapshot with
+an empty `identityCerts` array seals. A service with no identity bindings can
+still authenticate as a server.
 
 With the required bindings present, the TL MUST report `EXPIRED` once the read time is
 later than the selected snapshot's `expiresAt` ([ANS-1 §7.3](ans-1-registration.md#73-expiry)).
@@ -263,12 +265,13 @@ Through that instant, a deprecated registration reports `DEPRECATED`. An active 
 reports `WARNING` within the warning window and `ACTIVE` before it. A deprecation event
 without a certificate snapshot leaves the preceding eligible snapshot in effect.
 
-When issuing a status token, the TL MUST take all bindings from the same snapshot as
-the badge. For a service use the V2 or V3 arrays, or the V1 `valid*Certs` arrays
-(falling back to the corresponding singleton for a historical V1 event without that array).
-For an outbound-only registration, encode the identity bindings only at CBOR key 10
-under [ANS-6 §4.4](ans-6-agent-authentication.md#44-status-token). Include all still-valid overlap
-fingerprints and exclude expired entries using their attested `notAfter` where available.
+The TL MUST NOT issue a status token unless every required role has a valid
+certificate. It MUST use the same snapshot as the badge. Use the V2 or V3
+arrays, or the V1 `valid*Certs` arrays (falling back to the
+corresponding singleton for a historical V1 event without that array). Both registration
+types use `validIdentityCerts` for caller bindings. Only services have server bindings
+([ANS-6 §4.4](ans-6-agent-authentication.md#44-status-token)). Include all still-valid
+overlap fingerprints and exclude expired entries using their attested `notAfter` where available.
 The badge retains those dates in its signed payload. The token's `exp` MUST be no later than
 the earliest of `iat` plus the configured token lifetime, the snapshot's `expiresAt`, and any
 included certificate's known `notAfter`.

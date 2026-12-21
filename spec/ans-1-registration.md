@@ -200,18 +200,10 @@ the running RA instance that signed it. Another enrolled instance can sign a lat
 event for the same registration under its own `raId` ([ANS-4 §6](ans-4-transparency.md#6-producer-authentication)).
 The event becomes visible to consumers when the log seals it.
 
-The signed V3 `attestations` object identifies the registration by the certificate
-lists it carries. Each snapshot MUST use exactly one of the following forms.
-
-| Registration | Required certificate lists | Required at activation |
-| --- | --- | --- |
-| Service | `serverCerts` and `identityCerts` | At least one usable Server Certificate |
-| Outbound-only | `outboundIdentityCerts` alone | At least one usable Identity Certificate |
-
-Both identity lists use the same certificate format. The RA MUST preserve the
-field names even when a list becomes empty. An outbound-only snapshot MUST omit
-the service lists and the V1 certificate fields in §6.3 so older readers find
-no authorized certificate.
+Every V3 certificate snapshot includes `attestations.identityCerts`. A service
+MUST also include a nonempty `attestations.serverCerts` array, even after all
+its Server Certificates expire. An outbound-only registration MUST omit
+`serverCerts` throughout its lifetime.
 
 New agent events omit TLSA from `dnsRecordsProvisioned`, even when an earlier signed event
 listed it. TL readers MUST NOT require a TLSA entry. Deployments upgrade readers that require
@@ -225,9 +217,10 @@ agent details to the TL before committing `ACTIVE` (§4.3). The event carries th
 certificate sets, verified DNS records, domain validation method, any declared metadata
 hashes, and the expiry calculated under §7.3.
 
-An outbound-only activation MUST contain `domainValidation: ACME-DNS-01` and exactly
-the verified badge record. It carries no endpoint metadata hashes. A service with
-no caller credentials has an empty `identityCerts` array.
+At activation, a service MUST have a usable Server Certificate. Its `identityCerts`
+array is empty if it has no caller credential. An outbound-only registration MUST
+have a usable Identity Certificate, `domainValidation: ACME-DNS-01` and exactly
+the verified badge record. It carries no endpoint metadata hashes.
 
 A versionless name omits `agent.version`. A versioned name carries the bare value,
 such as `1.2.0`. The RA and TL MUST check that `ansName` matches the name formed from
@@ -238,8 +231,7 @@ Verified Identity events keep their own format (§6.4).
 
 An existing credential keeps its original certificate. If its DNS SAN does not cover the
 registered host, it cannot be admitted as a replacement or used under the revised
-authentication rules. The owner can retire it and authorize a qualifying leaf on the same
-registration.
+authentication rules. The owner can replace it on the same registration (§7.2).
 
 ### 6.2 `AGENT_REVOKED`
 
@@ -255,17 +247,22 @@ an `AGENT_RENEWED` event with `renewalStatus: SUCCESS`. It MUST commit the chang
 completion and the signed event for delivery together. The RA may report success before
 the event is sealed. Verifiers see the new certificate set once the TL seals it.
 
-Every new certificate change uses the V3 lists in §6. A registration activated
-by a V1 or V2 log event uses the service lists when it moves to V3. For earlier signed
+Every new certificate change uses the V3 lists in §6. Registrations activated
+under V1 or V2 remain services when they move to V3. For earlier signed
 renewals, V2 can omit `identityCerts` for a server-only registration. V1 identifies the
 primary certificates in `serverCert` and `identityCert`. Its `validServerCerts` and
 `validIdentityCerts` arrays, when present, carry the rotation sets.
 
-Include all committed bindings and calculate `expiresAt` under §7.3.
-Preserve the DNS and metadata attestations, omitting any historical
-TLSA entries from `dnsRecordsProvisioned`. Each remaining binding keeps its recorded
-certificate facts. The event timestamp alone cannot establish when the RA last verified
-domain control.
+For each role, the RA applies all committed additions and retirements to the
+preceding snapshot. If any certificates in that role are valid at the event's
+`timestamp`, the RA MUST include all valid certificates and omit expired ones.
+If only expired certificates remain, it MUST retain the one with the latest
+`notAfter`. Each retained binding keeps its recorded facts. The RA calculates
+`expiresAt` under §7.3.
+
+Preserve the DNS and metadata attestations, omitting any historical TLSA entries
+from `dnsRecordsProvisioned`. The event timestamp alone cannot establish when
+the RA last verified domain control.
 
 For an addition or replacement, record the method of the proof that authorizes the change
 under §4.2.1. If the RA has no eligible proof, the owner completes a new challenge. A retirement
@@ -331,8 +328,8 @@ A verifier holding an earlier status token can continue to accept it within the 
 ### 7.2 Managing certificate bindings
 
 The owner authenticates to the RA without needing an agent status token. On an
-activated, unrevoked registration, the owner can manage certificates even after
-the last binding in a role expires or is retired.
+activated, unrevoked registration, the owner can manage certificates even when
+all certificates have expired.
 
 Only services support Server Certificates. The RA MUST NOT add an endpoint to an
 outbound-only registration and MUST reject a server CSR or server renewal with
@@ -353,7 +350,14 @@ key, has a different fingerprint and requires a new binding.
 
 During a planned rotation, add the replacement, wait for its fingerprint to appear in fresh signed evidence, switch to it, then retire the old leaf. Both bindings remain authorized during overlap, subject to their own validity.
 
-To contain a compromised key, an owner can retire it first, even when domain proof has lapsed. Retire every affected leaf using that key in each registration and role, then authorize a replacement with a new key. Removal is scoped to the named registration, role and fingerprint. The same leaf can still be authorized elsewhere or in the other role.
+The RA MUST reject a retirement that would leave a service with no Server
+Certificate (HTTP 409). It MUST leave the registration unchanged and publish
+no event. The owner can add a replacement first or revoke the registration
+if the last server key must be withdrawn without a replacement.
+
+Retirement requires no fresh domain proof and affects only the named registration,
+role and fingerprint. If a key is compromised, withdraw every affected binding
+across all registrations and roles.
 
 For a legacy registration whose domain-validation method was never recorded, the owner
 can still retire a binding under §6.3.
@@ -373,30 +377,20 @@ For an outbound-only caller, only the identity role is required.
 When each required role has at least one binding, the RA MUST take the latest
 `notAfter` in each required role and set `expiresAt` to the earliest of those role
 expirations. For an outbound-only registration this is the latest `notAfter` in
-`outboundIdentityCerts`. Compare RFC 3339 instants in UTC. A certificate is valid
+`identityCerts`. Compare RFC 3339 instants in UTC. A certificate is valid
 through its `notAfter` instant (RFC 5280 §4.1.2.5).
 
-**Certificate expiry.** Expiry alone leaves the list intact, produces no event and
-leaves the RA state unchanged. When every certificate in a required role has expired,
-the RA MUST retain at least the last-expiring leaf with its original fingerprint and
-`notAfter` until replacement or explicit retirement. A published expiry never extends
-an individual certificate's validity.
+Expiry alone produces no event and leaves the RA state and signed lists unchanged.
+The next renewal follows §6.3. A published expiry never extends an individual
+certificate's validity. Discovery MUST exclude expired registrations from active results.
 
-**Retirement.** After activation, the owner MAY retire the last binding in a role,
-for example when its key is compromised. The RA records the result in `AGENT_RENEWED`.
+The owner MAY retire the last Identity Certificate. A service can still serve
+with a valid Server Certificate. For an outbound-only registration with an empty
+`identityCerts` array, the RA MUST set `expiresAt` to the event's `timestamp`.
+The TL reports `EXPIRED` as soon as that snapshot seals, including at that instant.
 
-| List emptied by retirement | Effect when the snapshot seals |
-| --- | --- |
-| Service `serverCerts` | The TL reports `EXPIRED`, even if an Identity Certificate remains. |
-| Service `identityCerts` | The service loses its caller credential but can still serve with a usable Server Certificate. |
-| Outbound-only `outboundIdentityCerts` | The TL reports `EXPIRED`. |
-
-While a required list is empty the RA MUST set `expiresAt` to each snapshot's
-`timestamp`. The TL reports `EXPIRED` immediately, including at that instant.
-Discovery MUST exclude expired registrations from active results.
-
-**Recovery.** The RA MUST allow the owner to renew each role separately on the same
-registration ID. Until the TL seals a snapshot with a usable certificate in every
+The RA MUST allow the owner to renew each applicable role separately on the same
+registration ID. Until the TL seals a snapshot with a valid certificate in every
 required role, it reports `EXPIRED` and issues no new status token
 ([ANS-4 §5.2](ans-4-transparency.md#52-receipts-status-tokens-checkpoints)).
 Renewing an Identity Certificate alone cannot restore a service whose last Server

@@ -74,12 +74,21 @@ class V3RenewalTest(unittest.TestCase):
         attestations["identityCerts"] = []
         EVENT.validate(self.event)
 
-    def test_retire_last_server_without_recorded_method(self):
+    def test_retirement_cannot_empty_the_server_list(self):
         attestations = self.event["attestations"]
         del attestations["domainValidation"]
         attestations["serverCerts"] = []
         self.event["expiresAt"] = self.event["timestamp"]
+        self.assertFalse(EVENT.is_valid(self.event))
+
+    def test_identity_renewal_keeps_expired_server_evidence(self):
+        evidence = self.event["attestations"]
+        server = evidence["serverCerts"][0]
+        server["notAfter"] = "2026-11-01T00:00:00Z"
+        self.event["expiresAt"] = server["notAfter"]
         EVENT.validate(self.event)
+        del evidence["serverCerts"]
+        self.assertFalse(EVENT.is_valid(self.event))
 
     def test_retirement_with_an_unknown_method_value(self):
         attestations = self.event["attestations"]

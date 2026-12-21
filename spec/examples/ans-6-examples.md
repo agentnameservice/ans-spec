@@ -247,8 +247,8 @@ when issuer revocation information is unavailable. Only public test material is 
    one-leaf tree. Compare the computed root with the signed `checkpoint`.
 2. For the partner check, use `request.body` as UTF-8 without a trailing newline.
    Verify the three authentication headers under [ANS-6 §7.4](../ans-6-agent-authentication.md#74-verification-procedure).
-   The receipt lists the leaf in `outboundIdentityCerts`. The status token lists it
-   at key 10 and omits keys 6, 7 and 8.
+   The receipt lists the leaf in `identityCerts` and omits `serverCerts`. The status
+   token lists its fingerprint in `validIdentityCerts` (key 6) and omits keys 7 and 8.
 3. The first request authenticates `ans://support.ops.example.com` at the log and
    registration ID in `expected`. Replaying it fails. The same evidence cannot
-   authenticate a server. A verifier that only reads keys 6 and 7 finds no binding.
+   authenticate a server because the token has no server fingerprint.

@@ -221,11 +221,24 @@ The owner can restore service by authorizing a new Identity Certificate or expli
 retiring the expired identity binding. After retirement the registration can serve on the
 Server Certificate and has no ANS caller credential.
 
+Now consider a service whose Identity Certificate has expired. The owner replaces
+it. The result depends on the Server Certificates in the preceding snapshot.
+
+| Server Certificates before renewal | New `serverCerts` | Status token after the renewal seals |
+| --- | --- | --- |
+| One expired | The same expired leaf, with its original fingerprint and `notAfter` | HTTP 410. The service remains `EXPIRED` until a valid server replacement seals. |
+| One expired and one valid | Only the valid leaf | The token lists the valid server leaf and the new identity leaf. |
+
+In both cases `identityCerts` contains only the new Identity Certificate.
+
 ## A.6 Shared domain proof and separate certificate roles
 
 An owner validates `example.com` by DNS-01 on December 1 at 12:00 UTC. With the maximum reuse window, that owner can register `support.example.com` and `api.support.example.com` through the same RA before December 31 at 12:00 UTC. A leaf with `DNS:*.example.com` covers the first host only. The second registration needs a certificate that covers its own host.
 
-After December 31 at 12:00 UTC, the owner may still retire the server binding without a fresh challenge. With no server binding, current evidence reports `EXPIRED`. To recover the same registration, the owner completes a fresh domain challenge and authorizes a replacement server leaf. Once the replacement is published, peers can verify it under the original registration identifier.
+After December 31 at 12:00 UTC, the owner needs fresh proof to add a replacement
+Server Certificate. If both leaves are still valid when the renewal seals, the
+owner can switch to the new leaf and retire the old one without another challenge.
+Trying to retire the only Server Certificate returns HTTP 409.
 
 ## A.7 Certificate retirement with no recorded domain-validation method
 
@@ -238,14 +251,10 @@ of `dnsRecordsProvisioned`.
 | Submitted change | Expected result at the TL |
 | --- | --- |
 | Remove the identity leaf and retain the server leaf | Seal. Fresh tokens authorize the server and list no caller certificate. |
-| Remove the server leaf and retain the identity leaf | Seal with `expiresAt` equal to the event timestamp. The registration is immediately `EXPIRED` and the token endpoint returns HTTP 410. |
+| Remove the only server leaf and retain the identity leaf | Reject. A service must keep a nonempty `serverCerts` array. |
 | Keep both leaves unchanged | Reject. Omitting the TLSA entry retires no certificate binding. |
 | Add a leaf, replace a leaf, or move a leaf into a role that did not authorize it | Reject. Each change grants a new binding. |
 | Remove a leaf and change a retained leaf's expiry, an ANS DNS record or the registered metadata | Reject. Retirement preserves the other recorded facts. |
-
-If the owner removes the server leaf first and the identity leaf in a second renewal,
-both arrays in the second snapshot are empty. Its `expiresAt` equals the second event's
-timestamp. The registration remains `EXPIRED`.
 
 The TL needs the preceding eligible evidence to determine which bindings were removed. If it
 cannot establish that prior state, it rejects the omission. If the prior evidence records a
@@ -283,7 +292,7 @@ and decides separately whether the agent can read this ticket.
 
 | Change | Expected result |
 | --- | --- |
-| Add a second Identity Certificate | The sealed renewal lists both in `outboundIdentityCerts`. The gateway can switch after the new fingerprint appears in a fresh token. |
-| Retire both leaves in turn | The final renewal carries `outboundIdentityCerts: []` and `expiresAt` equal to its timestamp. The log reports `EXPIRED` and returns HTTP 410 for new tokens. Earlier tokens remain subject to [ANS-6 §11.1](../ans-6-agent-authentication.md#111-revocation-latency). |
+| Add a second Identity Certificate | The sealed renewal lists both in `identityCerts`. The gateway can switch after the new fingerprint appears in a fresh token. |
+| Retire both leaves in turn | The final renewal carries `identityCerts: []`, omits `serverCerts` and sets `expiresAt` to its timestamp. The log reports `EXPIRED` and returns HTTP 410 for new tokens. Earlier tokens remain subject to [ANS-6 §11.1](../ans-6-agent-authentication.md#111-revocation-latency). |
 | Authorize a replacement after the proof window closes | The owner renews DNS-01 proof and adds a qualifying leaf. The sealed renewal restores eligibility under the same ID. |
 | Revoke the registration | The log reports `REVOKED`. Adding a certificate cannot restore it. |

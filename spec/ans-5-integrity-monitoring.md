@@ -74,12 +74,10 @@ On a shared host, compare the record value sealed for the registration being che
 In a versionless `_ans` or `_ans-badge` record, the `version` field must be absent.
 A record for another registration in the same DNS answer cannot satisfy this check.
 
-For an outbound-only registration, the AIM MUST verify TL inclusion and the
-`_ans-badge` TXT value. It MUST skip endpoint discovery, TLS, DANE and metadata
-checks, even on a shared host. The AIM identifies the caller by the signed V3
-`outboundIdentityCerts` field under [ANS-1 §6](ans-1-registration.md#6-event-set)
-and checks any observed Identity Certificate against that list. An empty service
-certificate list or a failed connection cannot establish outbound-only status.
+For an [outbound-only registration](ans-1-registration.md#6-event-set), the AIM MUST
+verify TL inclusion and the `_ans-badge` TXT value. It checks any observed Identity
+Certificate against `identityCerts` and MUST skip endpoint discovery, TLS, DANE and
+metadata checks for that registration, even on a shared host.
 
 **DNS pointer record types.** The AIM MUST verify the profile's TXT pointers
 (`_ans`, `_ans-badge`, or `_ra-badge`, as applicable).
