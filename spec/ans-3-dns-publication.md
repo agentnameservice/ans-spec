@@ -5,17 +5,17 @@ Audience: implementers building or operating an ANS Registration Authority that 
 
 ## 1. Scope
 
-ANS-3 specifies how a registration's facts surface as DNS records an operator publishes and the RA
-verifies. The record set is composed from a **set of discovery profiles** — named DNS record
-families carried on the registration as `discoveryProfiles`. The bundled set in v0.1.0 is two
-profiles, each defined by one document under [`discovery-profiles/`](discovery-profiles/):
+ANS-3 defines the DNS records an operator publishes and the RA verifies. Every registration
+publishes a badge locator. Only services publish endpoint discovery records. A service
+selects DNS record families through `discoveryProfiles`. The two bundled profiles are
+defined under [`discovery-profiles/`](discovery-profiles/):
 
 - **`ANS_TXT`** (the [ans-txt profile](discovery-profiles/ans-txt.md)) — the original `_ans` TXT
   family plus an HTTPS RR. **Opt-in** on the V2 lane, and the family the V1 lane is pinned to. Widely
   deployed; supported indefinitely.
 - **`ANS_DNSAID`** (the [ans-dnsaid profile](discovery-profiles/ans-dnsaid.md)) — a DNS-AID-aligned
   SVCB row per protocol endpoint at the bare FQDN, per [RFC 9460](https://www.rfc-editor.org/rfc/rfc9460.html).
-  The **default**: applied when a registration omits `discoveryProfiles`.
+  The **default** for a service that omits `discoveryProfiles`.
 
 The core contract here never changes when a profile is added, amended, or retired; per-profile wire
 detail lives in the profile documents. That split is the point of [§6](#6-discovery-profiles).
@@ -51,7 +51,7 @@ TTL choice (operator policy). Each profile returns both its own discovery record
 family-level trust records it depends on (§6.3), so a profile registered alone produces a complete,
 self-contained set.
 
-The RA composes the per-registration record set by walking a **`ProfileRegistry`** — the set of
+For a service, the RA composes the record set by walking a **`ProfileRegistry`** — the set of
 profiles wired into the deployment — and emitting each profile whose `ID()` is present in
 `reg.discoveryProfiles`. The registry is immutable after construction; `IDs()` returns the profiles
 in **wiring order**, which is load-bearing: the composed order is sealed byte-for-byte into the TL as
@@ -78,7 +78,13 @@ continue to follow the A, AAAA, or CNAME.
 | Discovery (`_ans` TXT) | `_ans.{agentHost}` | TXT | `ANS_TXT` (opt-in) | One per endpoint: protocol token + endpoint URL ([ans-txt](discovery-profiles/ans-txt.md)) | Yes |
 | Discovery (SVCB) | `{agentHost}` | SVCB | `ANS_DNSAID` (default) | One per endpoint: DNS-AID SvcParams ([ans-dnsaid](discovery-profiles/ans-dnsaid.md)) | Yes (No in the `ANS_TXT` union, §6.4) |
 | Connection hint (HTTPS RR) | `{agentHost}` | HTTPS | `ANS_TXT` | `1 . alpn=h2` service binding | No (CNAME at apex precludes it) |
-| Badge | `_ans-badge.{agentHost}` | TXT | family (every profile) | TL badge URL for verification (§6.3) | Yes |
+| Badge | `_ans-badge.{agentHost}` | TXT | All registrations | TL badge URL for verification (§6.3) | Yes |
+
+For an outbound-only caller, the RA MUST emit only the badge TXT value in §6.3.
+It MUST skip discovery profile selection and defaulting, including when the request
+contains an empty `discoveryProfiles` array. The temporary DNS-01 challenge is separate
+from this record set. ANS requires no address record, service binding or listening port
+for this registration.
 
 Registrations on one host can share individual DNS record values. On revocation, the RA
 MUST omit from `dnsRecordsToRemove` any value another ACTIVE or DEPRECATED registration
@@ -90,7 +96,7 @@ Before deleting a listed ANS record value, the DNS owner MUST check whether anot
 the host uses it or needs it for activation, including registrations at other RAs. The
 owner removes the value only when no such registration needs it.
 
-**Optional DANE.** Operators with DNSSEC-signed zones are encouraged to publish TLSA records
+**Optional DANE.** Service operators with DNSSEC-signed zones are encouraged to publish TLSA records
 so clients can verify the Server Certificate at connection time
 ([ANS-6 §5.3](ans-6-agent-authentication.md#53-danetlsa-optional-both-tiers)).
 The RA does not calculate or suggest TLSA values. It MUST NOT check TLSA records during
@@ -109,8 +115,12 @@ match alone cannot authorize a server certificate for the selected registration.
 
 ### 3.1 Discoverer fallback chain
 
-A discoverer (a service or peer agent that wants to look up an agent's metadata) walks two sources
-in order when assembling that metadata, stopping at the first source that resolves and verifies:
+Discovery clients and catalogs MUST exclude outbound-only registrations from service
+results. A badge locator identifies the log entry. It supplies no endpoint, even when
+another registration on the host publishes service records.
+
+For a service, a discoverer checks two sources in order when assembling metadata, stopping
+at the first source that resolves and verifies:
 
 1. Query DNS for the registration's discovery records. With `ANS_DNSAID`, read the SVCB
    row at `agentHost` and follow its per-endpoint capability locator (`key65400` / `key65409`); with
@@ -128,8 +138,8 @@ event schema change, including when they reconstruct their entries from signed h
 
 Before transitioning a registration from `PENDING_DNS` to `ACTIVE`, the RA runs a conformance check
 to verify the registrant has provisioned the announced records. The table below enumerates the
-checks and their required outcomes. "Announced" means the records the composed profile set emitted
-into `dnsRecordsProvisioned[]` for this registration.
+checks and their required outcomes. The announced records are the values the RA supplied
+for this registration under §3.
 
 | Record type | Validation procedure | Success criterion | Failure handling |
 | --- | --- | --- | --- |
@@ -146,7 +156,7 @@ contradicts an announced ANS record blocks activation.
 
 | Actor | Initial registration tasks | Ongoing lifecycle tasks | Deregistration tasks |
 | --- | --- | --- | --- |
-| **AHP** | Owns domain, obtains DNS write credential, manages A/AAAA records. Provisions ANS records using content the RA generates | Autonomous DNS updates, monitors renewals, submits config changes | Submits deregistration request, revokes RA access |
+| **AHP** | Controls the domain, manages service address records where needed, and publishes the ANS records the RA supplies | Autonomous DNS updates, monitors renewals, submits config changes | Submits deregistration request, revokes RA access |
 | **RA** | Checks account-scoped domain proof under ANS-1 and provides the DNS records to publish | Checks proof for updates that require it under [ANS-1 §4.2.1](ans-1-registration.md#421-reusing-domain-proof) and supplies changed DNS values | Identifies record values that can be removed |
 | **DNS provider** | Hosts authorization endpoint, processes AHP's API requests to provision ANS records | Processes AHP's modification requests | Processes deletion requests from the AHP |
 
@@ -157,15 +167,14 @@ skips the apex record; CNAME flattening by the DNS provider avoids this restrict
 
 ## 6. Discovery profiles
 
-A registration carries a **set** of discovery profiles in `discoveryProfiles`. Each profile is one
+A service carries a **set** of discovery profiles in `discoveryProfiles`. Each profile is one
 DNS record family; the bundled set is `ANS_DNSAID` (default) and `ANS_TXT` (opt-in). New families
 plug in as additional `ProfileEmitter` adapters without changing the core contract or the wire.
 
-`discoveryProfiles` is **set semantics**: when omitted or sent as an empty array it normalizes to
-the default `["ANS_DNSAID"]`; the V1 lane never consults the default and is pinned to `["ANS_TXT"]`
-regardless of request; an operator opts into `ANS_TXT` explicitly, alone or in the
-`["ANS_DNSAID", "ANS_TXT"]` transition union. Request order carries no meaning — emission order is
-the registry's wiring order (§6.4).
+For a V2 service, an omitted or empty `discoveryProfiles` selects `["ANS_DNSAID"]`.
+An operator can select `ANS_TXT` explicitly, alone or together with `ANS_DNSAID`.
+V1 always uses `["ANS_TXT"]`. The registry's wiring order determines emission order
+(§6.4). Outbound-only registrations bypass this selection (§3).
 
 ### 6.1 The discovery-profile registry
 
@@ -204,8 +213,8 @@ rules (§6.4), and activation checks (§4).
 
 ### 6.3 Family trust records
 
-Both profiles include one required TXT record at `_ans-badge.{agentHost}` when the registration
-has endpoints. A versionless registration uses `v=ans-badge1; url={badgeURL}`. A versioned
+Every registration requires one TXT record at `_ans-badge.{agentHost}`. A versionless
+registration uses `v=ans-badge1; url={badgeURL}`. A versioned
 registration uses `v=ans-badge1; version=v{version}; url={badgeURL}`. The `v` field identifies
 the record format in both cases.
 
@@ -219,7 +228,7 @@ DNS verification (§4). The TL can serve the badge only after it seals `AGENT_RE
 
 ### 6.4 Composition: ordering, dedup, and the required-flag transition
 
-The RA composes `dnsRecordsProvisioned[]` by walking the registry:
+For services the RA composes `dnsRecordsProvisioned[]` by walking the registry:
 
 1. **Resolve the set.** Filter `reg.discoveryProfiles` to the profiles the registry has wired.
    Empty after filtering (the field was omitted, or every entry was unknown to the registry)
@@ -241,8 +250,9 @@ The RA composes `dnsRecordsProvisioned[]` by walking the registry:
 
 **Validation.** Each `discoveryProfiles` element MUST be a valid `DiscoveryProfile`; an unrecognized
 value is rejected at the API boundary with `422 INVALID_DISCOVERY_PROFILE`. Repeating a
-profile selects it once. An empty array selects the default. The wired registry and the valid `DiscoveryProfile` enum MUST be identical;
-the RA asserts this coherence at server start and refuses to start on drift.
+profile selects it once. An empty array selects the default for services only.
+The wired registry and the valid `DiscoveryProfile` enum MUST be identical. The RA
+checks this at startup and refuses to start if they differ.
 
 ## 7. DNS verification modes
 
@@ -309,14 +319,14 @@ A conformant ANS-3 implementation:
 
 1. Exposes one or more `ProfileEmitter`s composed through a `ProfileRegistry`; each `Records(reg)`
    is a pure function over the registration aggregate, and the RA composes them per the rules in §6.4.
-2. Defaults `discoveryProfiles` to `["ANS_DNSAID"]` when the field is omitted or empty, pins the V1
+2. For services, defaults `discoveryProfiles` to `["ANS_DNSAID"]` when omitted or empty, pins the V1
    lane to `["ANS_TXT"]` (the V1 lane never consults the default), treats `ANS_TXT` as opt-in, and
    supports the `["ANS_DNSAID", "ANS_TXT"]` union. All paths are conformant; `ANS_DNSAID` is the
    default.
 3. Runs the activation validations (§4) before transitioning a registration from `PENDING_DNS` to
    `ACTIVE`.
-4. Includes the required `_ans-badge` TXT record once across the selected profiles when the
-   registration has endpoints (§6.3).
+4. Includes the required `_ans-badge` TXT record exactly once for each registration (§6.3).
+   For an outbound-only registration this is the entire record set (§3).
 5. For `ANS_DNSAID`, emits one SVCB row per endpoint at the FQDN with the DNS-AID SvcParams in the
    RFC 9460 §14.3.1 Private Use `keyNNNNN` presentation form, never the named DNS-AID forms.
 6. Validates `discoveryProfiles` (`INVALID_DISCOVERY_PROFILE` on an unknown element) and asserts

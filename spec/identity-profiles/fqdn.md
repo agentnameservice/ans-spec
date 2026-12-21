@@ -18,7 +18,11 @@ Every registration has an FQDN primary anchor. The owner establishes control thr
 
 ## 2. Control proof
 
-The RA establishes the authenticated owner's control of the registered FQDN under [ANS-1 §4.2.1](../ans-1-registration.md#421-reusing-domain-proof). DNS-01 covers the validated domain and its descendants. HTTP-01 covers the exact host. Proof belongs to the owner at that RA and has a reuse window of at most 30 days. A certificate or CSR alone cannot establish this proof.
+The RA establishes the authenticated owner's control of the registered FQDN under
+[ANS-1 §4.2.1](../ans-1-registration.md#421-reusing-domain-proof). DNS-01 covers the validated
+domain and its descendants. Outbound-only registrations require this method. A service can
+also use HTTP-01 for the exact host. Proof belongs to the owner at that RA and has a reuse
+window of at most 30 days. A certificate or CSR alone cannot establish this proof.
 
 ## 3. Credential authorization
 
@@ -34,7 +38,10 @@ the registration have their own event streams.
 
 ## 5. Freshness and monitoring
 
-Domain proof is checked when accepting a registration, credential addition or ordinary update. Expiry of its reuse window leaves existing credentials, discovery and authentication undisturbed. Each certificate and the registration's status evidence keep their own validity limits. ANS-5 monitors the served TLS material and DNS state against signed evidence.
+Domain proof is checked when accepting a registration, credential addition or ordinary update.
+Expiry of its reuse window leaves existing credentials, discovery and authentication undisturbed.
+Each certificate and the registration's status evidence keep their own validity limits. ANS-5
+checks the log and DNS for every registration and probes endpoint TLS only for services.
 
 ## 6. Lifecycle specifics
 

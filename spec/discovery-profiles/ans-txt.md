@@ -4,7 +4,7 @@ Profile: ANS_TXT (the original `_ans` TXT family)
 Core: [ANS-3: DNS Publication](../ans-3-dns-publication.md)
 Audience: implementers building an ANS-conformant Registration Authority
 
-`ANS_TXT` is the original `_ans` TXT family — **opt-in** on the V2 lane (the default is
+`ANS_TXT` is the original `_ans` TXT family — **opt-in** for V2 services (the default is
 [ANS_DNSAID](ans-dnsaid.md)) and the profile the V1 lane is pinned to. It emits one `_ans` TXT
 record per protocol endpoint plus a single HTTPS RR at the agent's bare FQDN. The profile remains
 supported indefinitely for operators whose tooling targets `_ans.{fqdn}` and whose DNS provider
@@ -16,7 +16,7 @@ does not run SVCB in service mode.
   V2 lane — an operator names it explicitly, alone or in the `["ANS_DNSAID", "ANS_TXT"]` transition
   union; the V1 lane is pinned to it regardless of request
   ([ANS-3 §6.4](../ans-3-dns-publication.md#64-composition-ordering-dedup-and-the-required-flag-transition)).
-- **Records** (a registration with no endpoints emits none):
+- **Records** (outbound-only registrations publish their badge independently under ANS-3 §3):
   - one `_ans.{fqdn}` **TXT** discovery record per endpoint.
   - one **HTTPS** RR at the bare `{fqdn}` (apex), as the connection hint `_ans` TXT cannot carry.
   - the shared `_ans-badge` TXT record ([ANS-3 §6.3](../ans-3-dns-publication.md#63-family-trust-records)).

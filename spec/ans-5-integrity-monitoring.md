@@ -16,11 +16,9 @@ ANS-5 specifies:
 - The transient-vs-mismatch distinction the AIM MUST observe.
 - The principal-binding verification procedures for DID_WEB, LEI, BIOMETRIC_HASH, ENS_ENSIP25, and ENS_ENSIP26 binding types.
 
-ANS-5 is **profile-agnostic and DNS-profile-agnostic by construction**. The same worker runs
-across registrations regardless of anchor profile; against the `ANS_TXT` `_ans` TXT family, against
-the `ANS_DNSAID` SVCB profile, against agents with no DNS at all. It consults the relevant ANS-3
-discovery profile through the `ProfileEmitter` composition contract
-([ANS-3 §6](ans-3-dns-publication.md#6-discovery-profiles)) for expected DNS state. **Verified
+The worker uses the
+[ANS-3 record set](ans-3-dns-publication.md#3-record-set-and-child-label-structure)
+for each registration, including the selected discovery records for a service. **Verified
 Identities** (the *who*, [ANS-0 §4](ans-0-identity-anchor.md#4-the-verified-identity-object)) are
 monitored on their own per-identity cadence (§4.3), independently of the agents that link them.
 
@@ -61,8 +59,8 @@ releases, credential changes and publication under a newer event schema. Monitor
 | Check | What the AIM does | Pass condition | Required when |
 | --- | --- | --- | --- |
 | **TL presence** | Query the ANS-4 TL for the registration's most recent sealed event | Inclusion proof verifies against the TL's Signed Tree Head | Always |
-| **DNS pointer** | Authoritative DNS query for the records emitted per ANS-3, with DNSSEC validation when the zone is signed | Records exist, content matches TL-sealed expected values, and DNSSEC validates (when signed) | Always (against the record set the registration's discovery profiles emit, [ANS-3 §6](ans-3-dns-publication.md#6-discovery-profiles)) |
-| **Server Certificate match** | TLS handshake to the operational endpoint, extract certificate fingerprint | The presented leaf matches a currently authorized server fingerprint | When the anchor profile ties to TLS (FQDN; `did:web` resolved domain) |
+| **DNS pointer** | Authoritative DNS query for the records emitted per ANS-3, with DNSSEC validation when the zone is signed | Records exist, content matches TL-sealed expected values, and DNSSEC validates (when signed) | Always, for the [ANS-3 record set](ans-3-dns-publication.md#3-record-set-and-child-label-structure) |
+| **Server Certificate match** | TLS handshake to the operational endpoint, extract certificate fingerprint | The presented leaf matches a currently authorized server fingerprint | For every service |
 | **Identity Certificate match** | Verify identity certificate fingerprint against TL-sealed value (see §4 note below) | Fingerprint matches | When an Identity Certificate is available for verification |
 | **Schema integrity** | Fetch each endpoint's `metaDataUrl`, hash the document | Hash matches the protocol-keyed entry in the TL `attestations.metadataHashes` map (e.g. `metadataHashes["A2A"]`) | Only when per-endpoint `metaDataHash` values were submitted at registration |
 | **Principal binding (ENS_ENSIP25)** | Resolve ENS name; verify `agent-registration[<registry>][<tokenId>]` text record; verify ERC-8004 registration file lists the ENS name | Both directions agree | Only when `principalBinding.type` is `ENS_ENSIP25` |
@@ -75,6 +73,13 @@ releases, credential changes and publication under a newer event schema. Monitor
 On a shared host, compare the record value sealed for the registration being checked.
 In a versionless `_ans` or `_ans-badge` record, the `version` field must be absent.
 A record for another registration in the same DNS answer cannot satisfy this check.
+
+For an outbound-only registration, the AIM MUST verify TL inclusion and the
+`_ans-badge` TXT value. It MUST skip endpoint discovery, TLS, DANE and metadata
+checks, even on a shared host. The AIM identifies the caller by the signed V3
+`outboundIdentityCerts` field under [ANS-1 §6](ans-1-registration.md#6-event-set)
+and checks any observed Identity Certificate against that list. An empty service
+certificate list or a failed connection cannot establish outbound-only status.
 
 **DNS pointer record types.** The AIM MUST verify the profile's TXT pointers
 (`_ans`, `_ans-badge`, or `_ra-badge`, as applicable).
@@ -136,10 +141,10 @@ A verifier checks an agent through independent steps, each using a different tru
 
 | Step | Check | Trust channel | What it proves |
 | --- | --- | --- | --- |
-| 1 | PKI certificate validation | CA system | Standard TLS. Cannot detect a compromised CA |
-| 2 | Optional DANE validation (FQDN anchors) | DNS (DNSSEC) | The presented Server Certificate matches a live, authenticated TLSA record for the endpoint. See [ANS-6 §5.3](ans-6-agent-authentication.md#53-danetlsa-optional-both-tiers) |
+| 1 | Endpoint PKI certificate validation (services) | CA system | Standard TLS. Cannot detect a compromised CA |
+| 2 | Optional DANE validation (services) | DNS (DNSSEC) | The presented Server Certificate matches a live, authenticated TLSA record for the endpoint. See [ANS-6 §5.3](ans-6-agent-authentication.md#53-danetlsa-optional-both-tiers) |
 | 3 | TL inclusion proof verification | TL (signed by KMS-rooted key) | The inclusion proof confirms the registration was sealed into the log. A tampered or deleted entry breaks the proof |
-| 4 | Live state match | DNS + TLS | The current ANS DNS records and certificates match what was sealed |
+| 4 | Live state match | DNS and, for services, TLS | The current ANS DNS records and any observed certificates match what was sealed |
 
 ## 7. Integrity reporting principles
 
@@ -152,7 +157,8 @@ The AIM is external to the RA. A malicious monitor could try to suppress valid a
 | **Quorum before action** | The RA MUST NOT act on an unconfirmed finding. Quorum MAY be satisfied by corroboration from independent monitors, internal re-verification, or other confirmation mechanisms |
 | **Evidence MUST be verifiable** | Every finding MUST include cryptographic proof of the discrepancy. The RA re-verifies independently before sealing an `INTEGRITY_WARNING` |
 
-The RA's remediation scope is infrastructure integrity: do the live DNS records and Server Certificate match what the RA sealed? The RA does not evaluate an agent's behavior or quality.
+The RA checks whether the live DNS records and applicable certificates match what it
+sealed. It does not evaluate an agent's behavior or quality.
 
 ### 7.1 Warning, not state change
 
@@ -166,7 +172,7 @@ A consumer's discovery service MAY suppress agents with unresolved warnings; the
 
 A conformant ANS-5 implementation:
 
-1. Exposes a `VerificationWorker` whose `verify()` operation produces a `VerificationRecord` for any combination of ANS-0 anchor profile and ANS-3 DNS profile.
+1. Exposes a `VerificationWorker` whose `verify()` operation produces a `VerificationRecord` for services and outbound-only callers across the applicable ANS-0 anchor and ANS-3 discovery profiles.
 2. Implements every check in the verification-checks section that applies to the input registration.
 3. Distinguishes `Unreachable` from `Mismatch` per the terminology section and never raises an `Unreachable` as a finding.
 4. Does not issue revocations or commit state changes; produces verification records only.
@@ -183,7 +189,7 @@ because the AIM omitted an unavailable check.
 
 **Conformance levels.** Implementations declare their conformance level:
 
-- **Level 1 (Core)**: DNS pointer verification with content matching, DNSSEC chain validation, Server Certificate fingerprint match, and the Mismatch/Unreachable distinction. This is the minimum for a conforming implementation.
+- **Level 1 (Core)**: DNS pointer verification with content matching, DNSSEC chain validation, and the Mismatch/Unreachable distinction. Check the Server Certificate fingerprint for services and TL inclusion for outbound-only registrations.
 - **Level 2 (Extended)**: Level 1 plus Schema integrity and TL inclusion proof cryptographic verification.
 - **Level 3 (Full)**: Level 2 plus all applicable principal-binding checks and On-chain identity. Level 3 requires protocol extensions not universally deployed; implementations declare which Level 3 checks they support.
 

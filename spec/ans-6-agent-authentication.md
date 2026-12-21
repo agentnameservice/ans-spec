@@ -106,6 +106,13 @@ In both methods the **callee** is authenticated the same way: TLS server authent
 its possession proof, and §5 provides its identity and liveness checks. The methods differ only
 in how the **caller** proves itself.
 
+An [outbound-only registration](ans-1-registration.md#31-service-and-outbound-only-registrations) can
+authenticate the caller under Method A or Method B revision 2. A gateway can sign
+requests on the agent's behalf. Using the agent's registered key and evidence
+authenticates the agent's registration. Using the gateway's own registration
+authenticates the gateway. Neither proof attests which instance requested the
+signature or who delegated the task.
+
 For consumers scoring interaction strength: the Trust Index's interaction-context model
 ([TRUST_INDEX_SPEC.md Appendix C](https://github.com/agentnameservice/trust-index-spec/blob/main/TRUST_INDEX_SPEC.md#appendix-c-interaction-context-model-informational-implementation-recommended))
 classifies authentication methods for profile adjustment. In its terms Method A is the `MTLS_*`
@@ -129,8 +136,9 @@ fingerprint arrays (§7.5), and its whole point is a request path free of per-re
 over its payload, and the status at query time. The badge includes a Merkle inclusion proof
 (`merkleProof`) once a checkpoint covers that event.
 
-Read the event according to its `schemaVersion`. The paths below apply to V2 and V3. A V3
-event omits `agent.version` when the assigned name is versionless. For a V1 badge, use the
+Read the event according to its `schemaVersion`. The paths below apply to V2 and V3.
+Only V3 supports outbound-only registrations. A V3 event omits `agent.version` when
+the assigned name is versionless. For a V1 badge, use the
 `validServerCerts[]` and `validIdentityCerts[]` arrays, falling back to the corresponding
 singleton when its array is absent. Historical V1 and V2 events can carry either `v1.0.0` or
 `1.0.0`. Verify the payload with the spelling it was signed with.
@@ -143,13 +151,19 @@ singleton when its array is absent. Historical V1 and V2 events can carry either
 | Agent host | `.payload.producer.event.agent.host` |
 | Version in the assigned name, when present | `.payload.producer.event.agent.version` |
 | Server Certificate fingerprints | `.payload.producer.event.attestations.serverCerts[].fingerprint` |
-| Identity Certificate fingerprints | `.payload.producer.event.attestations.identityCerts[].fingerprint` |
+| Service caller fingerprints | `.payload.producer.event.attestations.identityCerts[].fingerprint` |
+| Outbound-only caller fingerprints | `.payload.producer.event.attestations.outboundIdentityCerts[].fingerprint` |
 | Event type | `.payload.producer.event.eventType` |
 
 Certificate fingerprints are `SHA256:` followed by the lowercase-hex SHA-256 of the full
 DER-encoded leaf certificate. A presented certificate must match an entry for the role in which the peer uses it.
 An empty array authorizes no certificate in that role. Both the current and replacement leaf
 may appear during a rotation (§8.2).
+
+For V3, the signed `outboundIdentityCerts` field identifies an outbound-only caller.
+A verifier MUST reject unsupported or mixed certificate lists under
+[ANS-1 §6](ans-1-registration.md#6-event-set). An empty `serverCerts` array belongs
+to a service that has retired its last server binding.
 
 Status values and their connection semantics:
 
@@ -158,7 +172,7 @@ Status values and their connection semantics:
 | `ACTIVE` | Registered and in good standing | Yes |
 | `WARNING` | A required certificate group approaches its latest expiry (TL warning window) | Yes |
 | `DEPRECATED` | Move to another registration when possible ([ANS-1 §4.4](ans-1-registration.md#44-the-state-machine)) | Yes |
-| `EXPIRED` | A required certificate group has lapsed or the last server binding was retired | No. Replacement can restore eligibility |
+| `EXPIRED` | A required certificate group has lapsed or its last binding was retired | No. Replacement can restore eligibility |
 | `REVOKED` | Registration explicitly revoked (terminal) | No |
 
 The badge's computed `status` MAY additionally report `UNKNOWN` when the TL cannot compute a
@@ -167,8 +181,9 @@ policy), never as a pass. Status tokens carry only the five values above (§4.4)
 
 ### 4.2 The `_ans-badge` record and trusted TL domains
 
-The badge tier bootstraps from the `_ans-badge.{agentHost}` TXT record, emitted as a family trust
-record by every discovery profile ([ANS-3 §6.3](ans-3-dns-publication.md#63-family-trust-records)):
+The badge tier uses the `_ans-badge.{agentHost}` TXT record published for every registration
+([ANS-3 §6.3](ans-3-dns-publication.md#63-family-trust-records)). For an outbound-only
+registration this is the only ANS record.
 
 ```text
 _ans-badge.agent.example.com. IN TXT "v=ans-badge1; version=v1.0.0; url=https://transparency-log.example.com/v1/agents/7a4b2e91-83f6-4c12-9d58-bf1e6a3c9d07"
@@ -274,7 +289,10 @@ forever. A receipt for a revoked agent or an unsuccessful historical renewal sti
 Use the current badge or status token to check liveness and the authorized certificates (§11.2).
 When a verifier uses a receipt with a status token, both MUST verify under the same trusted TL.
 The receipt event's `ansId` MUST match the token's `agentId`. Compare the full `ansName`,
-including any version prefix, with DNS labels compared case-insensitively. Reject a mismatch.
+including any version prefix, with DNS labels compared case-insensitively. The
+token MUST contain key 10 (§4.4) if and only if the receipt carries a V3 event
+with `outboundIdentityCerts`. Reject a mismatch. The fingerprints can differ
+after rotation.
 
 ### 4.4 Status token
 
@@ -290,9 +308,15 @@ header carries `1` (alg) = `-7`, `4` (kid) as in §4.3, and `3` (content type) =
 | 3 | `iat` | int64, Unix seconds |
 | 4 | `exp` | int64, Unix seconds, bounded by the configured TTL (default one hour) and the certificate evidence under [ANS-4 §5.2](ans-4-transparency.md#52-receipts-status-tokens-checkpoints) |
 | 5 | `ansName` | e.g. `ans://v1.0.0.agent.example.com` |
-| 6 | `validIdentityCerts` | array of cert entries |
+| 6 | `validIdentityCerts` | array of caller cert entries for a service |
 | 7 | `validServerCerts` | array of cert entries |
 | 8 | `metadataHashes` | map: protocol → `SHA256:...` |
+| 10 | `outboundIdentityCerts` | array of caller cert entries for an outbound-only registration |
+
+For an outbound-only caller the TL MUST include a nonempty list at key 10 and
+omit keys 6, 7 and 8. Service tokens MUST omit key 10. A verifier MUST reject
+an unsupported or mixed form, even when it accepts proofs without a receipt.
+A reader that ignores key 10 finds no caller or server binding.
 
 Each certificate entry is a CBOR map. Key 1 carries the SHA-256 digest of the full
 DER-encoded leaf certificate. The TL MUST encode it as a CBOR text string: `SHA256:`
@@ -328,6 +352,7 @@ Input: tokenBytes, trusted key set, clock-skew tolerance (≤ 10 minutes)
 6. Decode the integer-keyed payload
 7. Assert iat ≤ now + skew, iat < exp, and now ≤ exp + skew
 8. Accept only ACTIVE, WARNING or DEPRECATED
+9. Check the certificate lists above before selecting the binding
 ```
 
 The TL returns `410 Gone` for an `EXPIRED` or `REVOKED` registration. A verifier MUST reject
@@ -413,6 +438,9 @@ refresh touches the TL.
 
 ## 5. Authenticating a callee
 
+Both tiers MUST reject outbound-only evidence for the callee, even if the same host
+or certificate appears in a separate service registration.
+
 The caller authenticates the agent it is connecting to. Both tiers end the same way: the
 callee's live Server Certificate must match a sealed fingerprint, and the sealed `agent.host`
 must equal the host the caller actually dialed. That second comparison anchors the procedure to
@@ -454,7 +482,8 @@ sequenceDiagram
 2. **Trusted-TL check, then fetch.** Check the locator against the trusted TLs. Fetch the badge
    and verify its signed ID against the expected ID, when known, and any ID in the locator.
    A legacy locator can omit the ID. The signed host must match the dialed host, and the
-   assigned name must agree with the TXT record's version or omission.
+   assigned name must agree with the TXT record's version or omission. Exclude
+   outbound-only registrations from the callee candidates.
 3. **Status.** Proceed for `ACTIVE` or `WARNING`. A `DEPRECATED` registration carries a migration
    signal. Reject `EXPIRED` or `REVOKED`. With several candidates, this removes the candidate
    and the connection is rejected only when none remains (§8.1).
@@ -573,7 +602,7 @@ Use the expected registration ID, FQDN and trusted TL configured for this peer. 
 `_ans-badge` discovery, use the record for that registration and apply §4.2 before fetching
 its URL. Check that the returned badge identifies the expected registration and FQDN. A
 fresh badge MUST report `ACTIVE`, `WARNING` or `DEPRECATED` and list the SHA-256 fingerprint
-of the actual TLS client leaf in `attestations.identityCerts`. Apply the name check in §6.1.
+of the actual TLS client leaf in the registration's identity list (§4.1). Apply the name check in §6.1.
 
 Without a configured registration, use the SCITT tier (§6.3).
 
@@ -583,8 +612,9 @@ The caller sends its receipt and status token in the request headers on the auth
 connection (§4.6). Verify both (§4.3–§4.4). They MUST come from the same trusted TL, agree on
 registration ID and full ANSName, and match any independently expected registration. Verify the
 leaf's DNS coverage against the registration host in the receipt and check that host against
-the ANSName. The actual TLS client leaf's fingerprint MUST appear in `validIdentityCerts` in
-the current status token. An old receipt cannot restore a binding absent from that token.
+the ANSName. The actual TLS client leaf's fingerprint MUST appear in the current token's
+caller list (key 6 for a service or key 10 for an outbound-only caller). An old receipt
+cannot restore a binding absent from that token.
 
 ### 6.4 Timing and caching
 
@@ -709,10 +739,10 @@ The callee MUST verify all of the following before processing the request.
 
 For either revision, verify the TL's signature, the status and freshness of the token, and
 the proof signature. The SHA-256 fingerprint of the full `x5c[0]` leaf MUST appear in the
-token's `validIdentityCerts`; a server-certificate entry cannot authorize a caller. The leaf
-itself must be within its validity period (`notBefore ≤ now ≤ notAfter`). A receipt, when presented, MUST verify
-under the same trusted TL and identify the same registration and full ANSName as the token. Compare
-any independently expected peer against that verified identity.
+token's caller list (key 6 for a service or key 10 for an outbound-only caller). A
+server-certificate entry cannot authorize a caller. The leaf must be within its validity
+period (`notBefore ≤ now ≤ notAfter`). A receipt, when presented, MUST agree with the
+token under §4.3. Compare any independently expected peer against that verified identity.
 
 Derive the registered FQDN from the verified ANSName under ANS-2. A DNS SAN of the leaf MUST
 cover that FQDN. When a receipt is supplied, its registered host MUST also agree. Apply
@@ -856,7 +886,7 @@ Method A (or both — the methods are not mutually exclusive on one callee).
 | `iat` outside window; `jti` missing or oversize | Reject |
 | Missing status token (or missing receipt where required) | Reject — §10 requires this evidence, and the absence may be an intermediary stripping headers (§9.7) |
 | Status token invalid, stale, or registration status ineligible | Reject (expired: §9.4) |
-| Fingerprint absent from `validIdentityCerts`, invalid name or certificate purpose for the selected revision, or disagreement between artifacts | Reject |
+| Fingerprint absent from the token's caller list, invalid name or certificate purpose for the selected revision, or disagreement between artifacts | Reject |
 | Revision 2 registration ID or status-token digest missing, malformed or mismatched | Reject |
 | `jti` already seen; replay cache full or erroring | Reject (fail closed) |
 
@@ -872,6 +902,9 @@ peer or an authenticated capability advertisement pinned to that peer. Configura
 is sufficient. A deployment requiring revision 2 MUST reject an absent or lower revision.
 A caller MUST NOT retry under revision 1 because of a missing advertisement, stripped
 evidence, rejection or timeout.
+
+For an outbound-only registration, Method B MUST use revision 2 even if the leaf contains
+an ANS URI. The proof binds both the registration ID and the token carrying key 10.
 
 Legacy peers may continue to use revision 1 by explicit policy for an existing URI-bound
 credential dedicated to one registration. A URI-independent or shared credential requires
@@ -990,9 +1023,10 @@ certificates. Neither arrival order nor `exp` establishes which snapshot came la
 If the verifier cannot establish their order, it checks the token presented for the
 request under the usual freshness limits (§11.1).
 
-An empty identity set prevents caller authentication. An empty server set prevents
-authenticating the service and makes the registration ineligible until a valid replacement
-is published. Registration revocation withdraws all bindings permanently.
+An empty identity set prevents caller authentication. Retiring the last identity binding
+of an outbound-only registration or the last server binding of a service stops issuance
+of new status tokens until a valid replacement is published. Previously issued evidence
+remains subject to §11.1. Registration revocation withdraws all bindings permanently.
 
 ## 9. Failure handling
 
@@ -1119,6 +1153,11 @@ suite MUST include the §7.2 negative cases — a library-added `kid`, a multi-e
   evidence on a resumed connection fails.
 - A certificate matches a status-token entry in its role under either fingerprint encoding
   in §4.4. A fingerprint listed only in the other role cannot authenticate the certificate.
+- A Method B verifier that supports outbound-only callers accepts the
+  [revision 2 example](examples/ans-6-examples.md#a8-outbound-only-caller). It rejects
+  a legacy proof, a mismatch between the receipt and token under §4.3, or a token
+  mixing key 10 with any of keys 6, 7 or 8. A verifier without support rejects the
+  caller. The registration fails server verification under both tiers.
 - A missing, malformed, or mismatched `ans_content_digest` rejects, including content added to
   an empty request or removed from a request with content.
 - The empty-content digest verifies for an empty request; changing transfer framing alone

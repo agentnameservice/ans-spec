@@ -15,7 +15,10 @@ status is the ANS-3 table; this page is a convenience map.
 | `ANS_TXT` | [ans-txt.md](ans-txt.md) | Optional (opt-in) | `_ans` TXT (one per endpoint) + an HTTPS RR at the FQDN | Active |
 | `ANS_DNSAID` | [ans-dnsaid.md](ans-dnsaid.md) | Default | SVCB (one per endpoint) at the FQDN, DNS-AID SvcParams | Active |
 
-**Requirement.** `ANS_DNSAID` is the one default profile: a registration that omits
+An outbound-only registration uses neither discovery profile. Its only record is the
+[`_ans-badge` TXT locator](../ans-3-dns-publication.md#63-family-trust-records).
+
+**Requirement.** `ANS_DNSAID` is the one default profile: a service that omits
 `discoveryProfiles` (or sends an empty array) is emitted as `["ANS_DNSAID"]`, now that the
 DNS-AID-aligned SVCB shape is at conformance. `ANS_TXT` is **opt-in** — an operator names it
 explicitly, alone or in the `["ANS_DNSAID", "ANS_TXT"]` transition union — supported indefinitely

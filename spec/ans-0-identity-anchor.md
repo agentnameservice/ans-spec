@@ -106,7 +106,7 @@ Every identity seals only after **both** applicable axes pass:
 
 | Axis | Question | FQDN primary (the what) | Verified Identity (the who) |
 | --- | --- | --- | --- |
-| **Identifier control** | "Can you act as the controller of this identifier?" | Account-scoped DNS-01 or HTTP-01 proof (ANS-1 §4.2.1) | A *location challenge* — only for kinds with a writable location. No kind in this version's Verified-Identity set has one (§9, profiles). |
+| **Identifier control** | "Can you act as the controller of this identifier?" | Account-scoped DNS-01 proof. Services may also use HTTP-01 (ANS-1 §4.2.1) | A *location challenge* — only for kinds with a writable location. No kind in this version's Verified-Identity set has one (§9, profiles). |
 | **Key control** | "Do you hold the key you will sign as?" | CSR signature for requested issuance. For an owner-supplied leaf the key holder proves possession at runtime (ANS-6) | A *challenge-bound signature* over the canonical proof input (§3.2). |
 
 A profile names which axes apply. Certificate enrollment and runtime proof for an FQDN registration follow ANS-1 and ANS-6.

@@ -7,13 +7,13 @@ Audience: implementers building an ANS-conformant Registration Authority
 `ANS_DNSAID` emits one SVCB record ([RFC 9460](https://www.rfc-editor.org/rfc/rfc9460.html)) per
 protocol endpoint at the agent's bare FQDN, carrying its connection hints and per-endpoint
 capability locators in DNS-AID draft-02 SvcParams. It is the **default** discovery profile — applied
-when a registration omits `discoveryProfiles` (or sends an empty array); an operator opts into
+when a service omits `discoveryProfiles` or sends an empty array. An operator opts into
 [ANS_TXT](ans-txt.md) explicitly.
 
 ## 1. Records, labels, and selection
 
 - **Selection**: the `ANS_DNSAID` token in the registration's `discoveryProfiles` set. It is the
-  default — a registration that omits `discoveryProfiles` or sends an empty array resolves to
+  default — a service that omits `discoveryProfiles` or sends an empty array resolves to
   `["ANS_DNSAID"]`; the V1 lane never consults the default and is pinned to `ANS_TXT`
   ([ANS-3 §6.4](../ans-3-dns-publication.md#64-composition-ordering-dedup-and-the-required-flag-transition)).
 - **Records** (one per endpoint, emitted only when the registration has at least one endpoint):
@@ -140,8 +140,8 @@ publishing the announced record (ANS-3 §4); it is not a distinct error code.
 
 ## 9. Status and requirement
 
-**Requirement: Default.** `ANS_DNSAID` is the profile applied when `discoveryProfiles` is omitted
-or empty on the V2 lane; an operator need do nothing to select it. Its SVCB rows carry the required
+**Requirement: Default.** `ANS_DNSAID` applies when a V2 service omits `discoveryProfiles`
+or sends an empty array. Outbound-only registrations skip discovery. SVCB rows carry the required
 signal when it is the sole resolved profile (§4). An RA MUST emit the SVCB row exactly as §2
 specifies — `keyNNNNN` Private-Use presentation, never the named DNS-AID forms. The V1 lane never
 consults the default and stays pinned to `ANS_TXT`.

@@ -8,7 +8,9 @@ Identifier conventions by surface:
 - **`ansId`** (TL event payload): the same registration ID carried inside the sealed agent event.
 - **`logId`** (TL envelope, UUIDv7): the *Transparency Log entry* identifier the TL assigns when it seals the event.
 
-TL event payloads below follow the **V3 TL format**: certificates are carried as `identityCerts[]` / `serverCerts[]` arrays of `{fingerprint, type, notAfter}`, and `dnsRecordsProvisioned` is an array of `{name, type, data}` objects.
+The V3 examples use the [signed certificate lists](../ans-1-registration.md#6-event-set).
+Sections A.1–A.7 cover services. [Section A.8](#a8-outbound-only-registration) follows a
+caller that has no endpoint.
 
 The owner imports one certificate for both roles. Its DNS SAN covers `support.example.com`,
 and it has a P-256 signing key, a `digitalSignature` Key Usage and a `serverAuth` EKU.
@@ -248,3 +250,40 @@ timestamp. The registration remains `EXPIRED`.
 The TL needs the preceding eligible evidence to determine which bindings were removed. If it
 cannot establish that prior state, it rejects the omission. If the prior evidence records a
 validation method, the renewal carries it forward.
+
+## A.8 Outbound-only registration
+
+A support agent checks a ticket at a partner's API. Several instances run behind a
+gateway. The partner needs to recognize the support agent and never connects back to it.
+
+The owner sends the following request to `POST /v2/ans/agents` (PEM abbreviated).
+
+```json
+{
+  "agentDisplayName": "Support agent",
+  "agentHost": "support.ops.example.com",
+  "identityCertificatePEM": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----"
+}
+```
+
+The request contains only an identity leaf, so the RA registers an outbound-only
+caller. Adding an endpoint without a server leaf or CSR would return HTTP 422.
+The RA accepts the owner's unexpired DNS-01 proof for `ops.example.com` and checks
+the leaf's DNS SAN for `support.ops.example.com`. The owner publishes one TXT record.
+
+```text
+_ans-badge.support.ops.example.com. IN TXT "v=ans-badge1; url=https://log.example.com/v1/agents/dea1d195-650d-4273-b094-4b7071336f6a"
+```
+
+The RA verifies the record and waits for the log to seal `AGENT_REGISTERED`.
+The AIM can check inclusion and the badge locator without opening a connection to the
+agent. The gateway signs with the registered identity key. The partner verifies
+the [signed request](outbound-only-v3.json) under [ANS-6 Method B](../ans-6-agent-authentication.md#75-binding-to-the-ans-identity)
+and decides separately whether the agent can read this ticket.
+
+| Change | Expected result |
+| --- | --- |
+| Add a second Identity Certificate | The sealed renewal lists both in `outboundIdentityCerts`. The gateway can switch after the new fingerprint appears in a fresh token. |
+| Retire both leaves in turn | The final renewal carries `outboundIdentityCerts: []` and `expiresAt` equal to its timestamp. The log reports `EXPIRED` and returns HTTP 410 for new tokens. Earlier tokens remain subject to [ANS-6 §11.1](../ans-6-agent-authentication.md#111-revocation-latency). |
+| Authorize a replacement after the proof window closes | The owner renews DNS-01 proof and adds a qualifying leaf. The sealed renewal restores eligibility under the same ID. |
+| Revoke the registration | The log reports `REVOKED`. Adding a certificate cannot restore it. |
