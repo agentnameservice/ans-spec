@@ -22,6 +22,40 @@ The V2 management API provides owner-authenticated operations to register an age
 
 The `agentHost` field is the operational FQDN used in the registration's ANSName and DNS records.
 
+### 3.1 Optional Server Certificate issuance
+
+An RA MUST support operator-provided Server Certificates (BYOC) for registration and renewal. It MAY
+also issue Server Certificates from operator-submitted CSRs. A BYOC-only RA is conformant and needs
+no server-CA integration. A usable Server Certificate remains required for activation and continued
+eligibility (§7.3). The RA can offer private Identity Certificate issuance independently.
+
+For an otherwise valid, authorized request selecting server CSR issuance, an RA that does not offer it
+MUST return HTTP `422` with code `SERVER_CA_DISABLED` and an explanation directing the caller to BYOC.
+This applies to registration, server-certificate renewal, and standalone server-CSR submission. The RA
+MUST reject the request before creating a registration, CSR, renewal, or provider order, and MUST NOT
+modify an existing registration or its certificates as a result of that rejection.
+
+| Registration or renewal input | RA with server issuance | BYOC-only RA |
+| --- | --- | --- |
+| `serverCsrPEM` only | Process CSR issuance | `422 SERVER_CA_DISABLED`. Use `serverCertificatePEM` |
+| `serverCertificatePEM` only | Process BYOC | Process BYOC |
+| Neither | `422` (missing certificate input) | `422` (missing certificate input) |
+| Both | `422` (ambiguous certificate input) | `422` (ambiguous certificate input) |
+
+Clients MUST use the error code for programmatic handling and MUST NOT parse the explanation to
+distinguish disabled issuance from invalid input. No capability-discovery request is required.
+The [worked example](examples/ans-1-examples.md#a8-server-issuance-disabled) shows the V2 response.
+Standalone server-CSR submission accepts only `csrPEM`. Its error explanation MUST direct the caller
+to the server-certificate renewal route for BYOC replacement.
+Where an RA also exposes the V1 routes, the same status and code apply within that API's error envelope.
+
+`SERVER_CA_DISABLED` MUST NOT report a temporary failure of an enabled issuer. Temporary provider
+unavailability MUST use HTTP `503` with a distinct, documented code. The RA SHOULD include `Retry-After`
+when it can give a retry interval. Clients MUST NOT treat such a failure as a requirement to switch to BYOC.
+
+BYOC requires eligible domain proof (§4.2.1) and the certificate admission checks in ANS-2 §3,
+including trust-chain validation, validity and DNS-name coverage.
+
 ## 4. Registration sequence
 
 The AHP submits its registration and follows the RA's next steps. Before activation the RA confirms domain control, obtains or admits the certificates, and verifies the DNS records published by the AHP.
@@ -46,7 +80,7 @@ The AHP submits a registration request:
 | **Discovery** | `discoveryProfiles` | No | The DNS record families the RA emits for this registration, per [ANS-3 §6](ans-3-dns-publication.md#6-discovery-profiles). Defaults to `ANS_DNSAID` |
 | **Certificates** | `identityCsrPEM` | No | CSR for private Identity Certificate issuance, where offered |
 | | `identityCertificatePEM` (+ optional `identityCertificateChainPEM`) | No | Owner-supplied Identity Certificate (BYOC). Supply at most one of the identity CSR and leaf |
-| | `serverCsrPEM` | Conditional | CSR for the RA-issued Server Certificate |
+| | `serverCsrPEM` | Conditional | CSR for the RA-issued Server Certificate, where offered (§3.1) |
 | | `serverCertificatePEM` (+ optional `serverCertificateChainPEM`) | Conditional | BYOC Server Certificate. Exactly one of `serverCsrPEM` / `serverCertificatePEM` MUST be present |
 
 The RA MUST enforce the field constraints above. More than one endpoint for a protocol returns `422 DUPLICATE_PROTOCOL`. The requested name and owner MUST meet the [ANS-2 naming and coexistence rules](ans-2-versioned-naming.md#23-coexistence). A name already assigned returns `409 ANS_NAME_TAKEN`. A host held by another account returns `409 AGENT_HOST_TAKEN`.
@@ -57,7 +91,7 @@ If the request is valid, the RA assigns an `agentId` (UUID v4), constructs the A
 
 The RA MUST establish that the authenticated owner controls the registered FQDN. It reuses a qualifying proof under §4.2.1 or gives the owner a DNS-01 or HTTP-01 challenge. This applies whether the owner supplies a certificate or requests one.
 
-With BYOC, the RA checks the supplied certificate. When the owner requests issuance or renewal through the RA, the issuer's validation requirements also apply. A public CA may require a fresh ACME challenge even when the owner has reusable ANS proof. The same challenge can satisfy both when it meets §4.2.1 and the issuer's requirements.
+With BYOC, the RA checks the supplied certificate without opening an issuance order. When the owner requests issuance through the RA at registration or renewal, the issuer's validation requirements also apply. A public CA may require a fresh ACME challenge even when the owner has reusable ANS proof. The same challenge can satisfy both when it meets §4.2.1 and the issuer's requirements.
 
 Once domain control and certificate admission are complete, the RA returns the production DNS records to publish and the registration advances to `PENDING_DNS`. Where issuance is pending, the owner follows the RA's next steps to obtain its result.
 
@@ -281,7 +315,7 @@ The authenticated owner of an activated, unrevoked registration can add or retir
 | Operation under `/v2/ans/agents/{agentId}` | Owner supplies |
 | --- | --- |
 | `POST /certificates/identity` | Exactly one of `identityCertificatePEM` or `csrPEM` (private issuance, where offered). An imported leaf may include `identityCertificateChainPEM`. |
-| `POST /certificates/server/renewal` | Exactly one of `serverCertificatePEM` or `serverCsrPEM`. An imported leaf may include `serverCertificateChainPEM`. Follow the returned next steps, including `/renewal/verify-acme` when required. |
+| `POST /certificates/server/renewal` | Exactly one of `serverCertificatePEM` or `serverCsrPEM` (where offered, §3.1). An imported leaf may include `serverCertificateChainPEM`. Follow the returned next steps, including `/renewal/verify-acme` when required. |
 | `DELETE /certificates/identity/{fingerprint}` | SHA-256 of the complete DER leaf, as 64 lowercase hexadecimal characters without a prefix |
 | `DELETE /certificates/server/{fingerprint}` | The fingerprint in the same form for the server role |
 
@@ -336,6 +370,19 @@ lapsed, the registration still reports `EXPIRED`. A complete snapshot restoring 
 required role can restore eligibility on the same registration. Revocation is permanent.
 See the [overlap and partial-renewal examples](examples/ans-1-examples.md#a4-certificate-expiry-during-overlap).
 
+### 7.4 Disabling Server Certificate issuance
+
+An RA switching to BYOC-only operation MUST retain the issuer needed by accepted server CSR operations until
+they complete or reach a terminal state through their existing cancellation, failure, or expiry handling.
+It MUST NOT leave an accepted operation pending indefinitely solely because issuance was disabled.
+An implementation without separate controls for accepting and completing CSR orders must drain those
+operations before removing the issuer.
+
+Disabling issuance does not revoke previously accepted certificates or change registration identity.
+Subsequent server renewals use BYOC, even when the previous certificate was issued through the RA.
+Certificate retrieval and BYOC validation remain available. The DNS publication,
+TL event, and certificate-binding requirements still apply.
+
 ## 8. RA key management
 
 | Principle | Rule |
@@ -356,6 +403,7 @@ A conformant ANS-1 implementation:
 3. Supports identity BYOC and registrations without identity credentials, including later addition or removal (§7.2). Any private identity issuance requires a valid CSR.
 4. Never generates, holds, or accesses an agent's private key.
 5. Publishes activation, credential changes and revocation under §6 and applies the recovery and expiry rules in §7.3.
+6. Supports server BYOC at registration and renewal, follows the rejection rules in §3.1 on all server CSR routes, and handles accepted orders before removing an issuer (§7.4).
 
 ## 10. Security considerations
 

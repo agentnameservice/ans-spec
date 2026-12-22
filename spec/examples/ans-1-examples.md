@@ -248,3 +248,26 @@ timestamp. The registration remains `EXPIRED`.
 The TL needs the preceding eligible evidence to determine which bindings were removed. If it
 cannot establish that prior state, it rejects the omission. If the prior evidence records a
 validation method, the renewal carries it forward.
+
+## A.8 Server issuance disabled
+
+If the owner submits `serverCsrPEM` in place of `serverCertificatePEM` in §A.2, a BYOC-only RA
+returns HTTP `422 Unprocessable Content` with `Content-Type: application/json`. The same
+V2 `ErrorResponse` applies to a server renewal that requests issuance.
+
+```json
+{
+  "status": "ERROR",
+  "code": "SERVER_CA_DISABLED",
+  "message": "This RA does not issue server certificates. Submit serverCertificatePEM instead of serverCsrPEM."
+}
+```
+
+The rejection creates no registration, pending CSR, renewal, or provider order. The client resubmits
+with `serverCertificatePEM` and, when needed, `serverCertificateChainPEM`. The RA still checks domain
+control because the certificate alone does not prove that the owner controls the domain.
+
+For standalone `POST /v2/ans/agents/{agentId}/certificates/server`, the request field is `csrPEM`,
+and that route cannot accept BYOC. The status and code are the same, but the message directs the client
+to submit `serverCertificatePEM` to `POST /v2/ans/agents/{agentId}/certificates/server/renewal`, subject
+to that route's lifecycle requirements.

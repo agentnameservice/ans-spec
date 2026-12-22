@@ -178,6 +178,12 @@ paths:
         identity leaf, request private identity issuance where offered, or omit both.
         The RA reuses eligible owner-account domain proof under ANS-1 §4.2.1 and
         returns any outstanding validation, issuance, or DNS steps.
+
+        All RAs accept serverCertificatePEM (BYOC). Server issuance is optional.
+        A BYOC-only RA rejects an otherwise valid serverCsrPEM request with
+        422 SERVER_CA_DISABLED before creating registration or order state.
+        Submit serverCertificatePEM instead. No capability-discovery call is
+        required. Temporary issuer failures use 503.
       operationId: registerAgent
       requestBody:
         description: Agent registration request
@@ -212,17 +218,24 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '422':
-          description: Invalid registration request
+          description: >-
+            Invalid registration request, or server issuance is not offered
+            (SERVER_CA_DISABLED).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                serverIssuanceDisabled:
+                  $ref: '#/components/examples/serverIssuanceDisabled'
         '500':
           description: Internal server error
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/CertificateProviderUnavailable'
 
   /ans/agents/{agentId}:
     get:
@@ -333,9 +346,12 @@ paths:
         - Registration
       summary: Complete registration validation or a standalone domain challenge
       description: |
-        For a pending registration, follows the original registration challenge or
-        reuses qualifying domain proof. Supplying a validationId instead completes
-        just that owner-scoped domain challenge, even on an activated registration.
+        For a pending registration, the RA follows the original challenge or
+        reuses qualifying domain proof. Validating an imported server leaf
+        requires no server issuance order.
+
+        Supplying a validationId completes only that owner-scoped domain
+        challenge, even on an activated registration.
         The challenge must be unexpired and bound to the same owner, registration,
         domain and method. Completion records proof without issuing a certificate
         or applying a pending update.
@@ -404,6 +420,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/CertificateProviderUnavailable'
 
   /ans/agents/{agentId}/verify-dns:
     post:
@@ -604,9 +622,16 @@ paths:
         - Certificate Management
       summary: Submit server certificate CSR
       description: |
-        Submits a CSR for the agent's server certificate.
+        Requests a server certificate by CSR when the RA offers issuance.
         The response contains a `csrId` matching `CertificateResponse.csrId`.
         Authorization of the issued leaf requires eligible domain proof.
+
+        A BYOC-only RA rejects an otherwise valid request with
+        422 SERVER_CA_DISABLED before storing a CSR or modifying the agent.
+        This route accepts csrPEM only. For BYOC replacement, submit
+        serverCertificatePEM to
+        POST /v2/ans/agents/{agentId}/certificates/server/renewal,
+        subject to that route's lifecycle requirements.
       operationId: submitServerCsr
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
@@ -644,17 +669,24 @@ paths:
         '409':
           $ref: '#/components/responses/DomainValidationRequired'
         '422':
-          description: Invalid CSR
+          description: >-
+            Invalid CSR, or server issuance is not offered
+            (SERVER_CA_DISABLED).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                serverIssuanceDisabled:
+                  $ref: '#/components/examples/standaloneServerIssuanceDisabled'
         '500':
           description: Internal server error
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/CertificateProviderUnavailable'
 
   /ans/agents/{agentId}/certificates/server/renewal:
     post:
@@ -662,12 +694,19 @@ paths:
         - Certificate Management
       summary: Submit server certificate renewal
       description: |
-        Supply a CSR or imported server leaf, including to restore a registration
-        with no usable server binding. The RA checks the owner's current domain
-        proof and returns any remaining issuer or validation steps. Only one server
-        renewal may be pending per registration. A completed renewal commits the
-        new binding and its signed AGENT_RENEWED event together. Verifiers can use
-        the new leaf once the TL seals the event.
+        Supply exactly one of serverCsrPEM or serverCertificatePEM, including
+        when restoring a registration with no usable server binding.
+        The RA checks the owner's current domain proof and returns any remaining
+        issuer or validation steps. Only one server renewal may be pending per
+        registration. A completed renewal commits the new binding and its
+        signed AGENT_RENEWED event together. Verifiers can use the new leaf
+        once the TL seals the event.
+
+        BYOC renewal is available even if the RA issued the previous leaf.
+        A BYOC-only RA rejects an otherwise valid serverCsrPEM request with
+        422 SERVER_CA_DISABLED before creating CSR, renewal, or provider-order
+        state or modifying existing certificates. Submit serverCertificatePEM
+        instead. Temporary issuer failures use 503.
       operationId: submitServerCertRenewal
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
@@ -711,17 +750,24 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '422':
-          description: Validation failed
+          description: >-
+            Validation failed, or server issuance is not offered
+            (SERVER_CA_DISABLED).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                serverIssuanceDisabled:
+                  $ref: '#/components/examples/serverIssuanceDisabled'
         '500':
           description: Internal server error
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/CertificateProviderUnavailable'
     get:
       tags:
         - Certificate Management
@@ -813,7 +859,8 @@ paths:
       description: |
         Complete any required renewal challenge. The owner's domain proof must
         still qualify when the RA accepts the change. A successful renewal is
-        published as a complete certificate snapshot.
+        published as a complete certificate snapshot. BYOC renewal does not
+        require a server-certificate issuer.
       operationId: verifyRenewalAcme
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
@@ -862,6 +909,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/CertificateProviderUnavailable'
 
   # ──────────────────────────────────────────────────────────────────
   # Certificate Management — Identity
@@ -1536,7 +1585,7 @@ components:
         `/v2/admin/{health,ready}` and `/docs` ignore this header.
 
   # ──────────────────────────────────────────────────────────────────
-  # Reusable parameters
+  # Reusable responses, examples and parameters
   # ──────────────────────────────────────────────────────────────────
   responses:
     DomainValidationRequired:
@@ -1551,6 +1600,42 @@ components:
               - properties:
                   code:
                     enum: [DOMAIN_VALIDATION_REQUIRED]
+
+    CertificateProviderUnavailable:
+      description: >-
+        An enabled certificate provider is temporarily unavailable. This
+        retryable error uses a documented code distinct from SERVER_CA_DISABLED.
+        This response does not indicate that BYOC is required.
+      headers:
+        Retry-After:
+          description: >-
+            Retry interval in seconds or an HTTP-date, when available.
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  examples:
+    serverIssuanceDisabled:
+      summary: This RA accepts BYOC server certificates only
+      value:
+        status: ERROR
+        code: SERVER_CA_DISABLED
+        message: >-
+          This RA does not issue server certificates.
+          Submit serverCertificatePEM instead of serverCsrPEM.
+    standaloneServerIssuanceDisabled:
+      summary: Submit a BYOC replacement through the renewal route
+      value:
+        status: ERROR
+        code: SERVER_CA_DISABLED
+        message: >-
+          This RA does not issue server certificates.
+          Submit serverCertificatePEM to
+          POST /v2/ans/agents/{agentId}/certificates/server/renewal,
+          subject to that route's lifecycle requirements.
 
   parameters:
     AgentIdPath:
@@ -1735,10 +1820,18 @@ components:
           description: Optional intermediate certificates for the imported identity leaf.
         serverCsrPEM:
           type: string
+          description: >-
+            CSR for optional RA server issuance. Mutually exclusive with
+            serverCertificatePEM. A BYOC-only RA returns 422 SERVER_CA_DISABLED.
         serverCertificatePEM:
           type: string
+          description: >-
+            BYOC server certificate. Mutually exclusive with serverCsrPEM.
+            Required when the RA does not offer server issuance. The RA
+            checks domain control and validates the certificate.
         serverCertificateChainPEM:
           type: string
+          description: Optional chain accompanying serverCertificatePEM.
         identityCsrPEM:
           type: string
           description: Optional. Requests an Identity Certificate from a private CA.
@@ -2242,10 +2335,18 @@ components:
       properties:
         serverCsrPEM:
           type: string
+          description: >-
+            CSR for optional RA server issuance. Mutually exclusive with
+            serverCertificatePEM. A BYOC-only RA returns 422 SERVER_CA_DISABLED.
         serverCertificatePEM:
           type: string
+          description: >-
+            BYOC server certificate. Mutually exclusive with serverCsrPEM.
+            Required when the RA does not offer server issuance. The RA
+            checks domain control and validates the certificate.
         serverCertificateChainPEM:
           type: string
+          description: Optional chain accompanying serverCertificatePEM.
       oneOf:
         - required: [serverCsrPEM]
         - required: [serverCertificatePEM]
