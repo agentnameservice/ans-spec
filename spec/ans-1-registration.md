@@ -350,7 +350,7 @@ key, has a different fingerprint and requires a new binding.
 
 During a planned rotation, add the replacement, wait for its fingerprint to appear in fresh signed evidence, switch to it, then retire the old leaf. Both bindings remain authorized during overlap, subject to their own validity.
 
-The RA MUST reject a retirement that would leave a service with no Server
+The RA MUST reject a retirement that would leave a service with no valid Server
 Certificate (HTTP 409). It MUST leave the registration unchanged and publish
 no event. The owner can add a replacement first or revoke the registration
 if the last server key must be withdrawn without a replacement.

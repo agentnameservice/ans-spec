@@ -1020,8 +1020,8 @@ paths:
       summary: Retire one server certificate binding
       description: |
         Withdraw one server binding from this service. If retirement would
-        leave no server binding, the RA returns 409 without making a change.
-        Add a replacement first or revoke the registration.
+        leave no valid server certificate, the RA returns 409 without making
+        a change. Add a replacement first or revoke the registration.
         A known retired binding is idempotent. Current domain proof is not required.
       operationId: retireServerCertificate
       parameters:
@@ -1038,7 +1038,8 @@ paths:
           description: Unknown registration or fingerprint for this role
         '409':
           description: |
-            Registration is terminal or this is the last server binding.
+            Registration is terminal or no valid server certificate would
+            remain.
         '422':
           description: Invalid fingerprint
 

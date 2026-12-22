@@ -107,7 +107,8 @@ its possession proof, and §5 provides its identity and liveness checks. The met
 in how the **caller** proves itself.
 
 An [outbound-only registration](ans-1-registration.md#31-service-and-outbound-only-registrations) can
-authenticate the caller under Method A or Method B revision 2. A gateway can sign
+authenticate the caller under Method A or Method B. Under Method B it cannot use
+revision 1 (§7.12). A gateway can sign
 requests on the agent's behalf. Using the agent's registered key and evidence
 authenticates the agent's registration. Using the gateway's own registration
 authenticates the gateway. Neither proof attests which instance requested the
@@ -897,8 +898,12 @@ is sufficient. A deployment requiring revision 2 MUST reject an absent or lower 
 A caller MUST NOT retry under revision 1 because of a missing advertisement, stripped
 evidence, rejection or timeout.
 
-For an outbound-only registration, Method B MUST use revision 2 even if the leaf contains
-an ANS URI. A callee MUST reject revision 1 when the status token omits key 7 (§4.4).
+For an outbound-only registration, Method B MUST NOT use revision 1, even if the leaf
+contains an ANS URI. A callee MUST reject revision 1 when the status token omits key 7
+(§4.4). A callee that predates this rule cannot enforce it. It can still accept an
+outbound-only caller under revision 1 when the leaf carries the ANS URI. The binding it
+accepts is the same registration and leaf. It cannot treat the registration as a
+server, because the evidence lists no Server Certificate (§5).
 
 Legacy peers may continue to use revision 1 by explicit policy for an existing URI-bound
 credential dedicated to one registration. A URI-independent or shared credential requires
