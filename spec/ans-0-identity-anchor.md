@@ -1,9 +1,6 @@
 # ANS-0: Identity
 
-Status: DRAFT v1.0
 Spec: ANS-0 (Identity)
-Version: 0.2.0
-Date: 2026-06-23
 Audience: implementers building an ANS-conformant Registration Authority, Transparency Log, Integrity Monitor, or verifier
 
 ## 1. Scope
@@ -66,17 +63,10 @@ Transparency Log; verifiers consume what ANS produces (identities, certificates,
 make their own trust decisions. ANS records what can be cryptographically verified; it does not
 classify identities by risk, stakes, or purpose.
 
-The change from earlier drafts of this document is foundational. ANS-0 v0.1.0 modelled identity
-as resolution: an `AnchorResolver` fetched whatever key an identifier published and produced an
-`IdentityClaim`. That is unsafe for any identifier whose key is *published* rather than *proven*
-— resolving `did:web:google.com` returns Google's real key and says nothing about who is
-registering. v0.2.0 replaces resolution-as-identity with **proof-of-control-as-identity**: the
-authoritative key is still resolved, but resolution is only an internal step of a control proof,
-and nothing is sealed until the registrant demonstrates possession of that key bound to this
-operation. The resolver interface and the `IdentityClaim` type of v0.1.0 are retired; the
-"FQDN-implicit" treatment is **narrowed, not removed** — it now applies only to an agent's FQDN
-primary anchor, never to Verified Identities (§9). §9 and §11 describe what replaces
-resolution-as-identity.
+For a Verified Identity, resolving an identifier provides a candidate public key. The
+registrant must demonstrate control of that key for the operation before the RA seals it.
+For a domain-hosted agent, the owner proves control of the domain and may authorize an
+identity credential held by another party under ANS-1 and ANS-2.
 
 ## 2. Terminology
 
@@ -108,9 +98,7 @@ resolution-as-identity.
 
 ## 3. The proof-of-control gate
 
-The gate is the one mechanism every identity passes. FQDN's existing ANS-1 flow (ACME + a
-self-signed CSR) is its archetype; ANS-0 generalizes *exactly* that, per kind. The proof binds
-the **identity object**, never an agent; links carry no proof (§6).
+A registration proves an owner's control of its FQDN. A Verified Identity proves control of the key or keys named by its profile. Linking a Verified Identity to an agent introduces no further proof (§6).
 
 ### 3.1 The two axes
 
@@ -118,16 +106,14 @@ Every identity seals only after **both** applicable axes pass:
 
 | Axis | Question | FQDN primary (the what) | Verified Identity (the who) |
 | --- | --- | --- | --- |
-| **Identifier control** | "Can you act as the controller of this identifier?" | ACME DNS-01 (`_acme-challenge` TXT) | A *location challenge* — only for kinds with a writable location. No kind in this version's Verified-Identity set has one (§9, profiles). |
-| **Key control** | "Do you hold the key you will sign as?" | CSR self-signature, bound to the FQDN by the issued certificate | A *challenge-bound signature* over the canonical proof input (§3.2). |
+| **Identifier control** | "Can you act as the controller of this identifier?" | Account-scoped DNS-01 or HTTP-01 proof (ANS-1 §4.2.1) | A *location challenge* — only for kinds with a writable location. No kind in this version's Verified-Identity set has one (§9, profiles). |
+| **Key control** | "Do you hold the key you will sign as?" | CSR signature for requested issuance. For an owner-supplied leaf the key holder proves possession at runtime (ANS-6) | A *challenge-bound signature* over the canonical proof input (§3.2). |
 
-A profile names which axes apply. The FQDN primary applies both on the ANS-1 registration path.
+A profile names which axes apply. Certificate enrollment and runtime proof for an FQDN registration follow ANS-1 and ANS-6.
 Today's Verified-Identity profiles (`did:web`, `did:key`, `lei`, `ens`) are **key-control only**:
 control of a DID *is* possession of its listed keys per DID Core, an LEI is proven by a vLEI
 credential chain plus a possession signature, and an ENS name by a signature from its resolved
-owner account. A location challenge is introduced only when a kind
-arrives that has a writable location and needs one — the seam exists (§3.3) but no interface
-ships before a second real implementer does.
+owner account. A location challenge is needed only for a kind whose profile requires it (§3.3).
 
 ### 3.2 Key control — a challenge-bound proof of key possession
 
@@ -153,16 +139,20 @@ bound to **this object and operation** (anti-replay, anti-cross-use).
    - **`purpose`** is a fixed domain separator. The operator's keys also sign VCs, DIDComm, and
      application payloads; a domain-separated input can never verify as any of those, nor they as
      it. It also future-proofs a second ANS proof type (e.g. cross-owner link consent, §6).
-   - **`raId`** is the RA's configured issuer identifier — its external base URL, set in
-     deployment config, advertised identically to every registrant, **never derived from request
-     headers**. One deployment = one `raId`; a signature minted against staging cannot replay
-     against production.
+   - **`raId`** identifies the running RA instance that issued the challenge. The RA supplies
+     this value independently of request headers. The RA verifies the exact challenge it
+     issued for this identity and operation, including when a different instance receives the response.
+     That includes a still-valid challenge issued with an earlier deployment identifier. If
+     the original challenge cannot be verified, the owner can obtain a fresh one on the same
+     identity under §5. During rotation, the previously verified identity remains in effect.
    - **The RA serves the signing input; clients never canonicalize.** The register/rotate `202`
      carries `challenges[].signingInput` = the base64url of the exact JCS bytes. For JWS schemes
      the compact JWS's **payload segment MUST equal that string verbatim** (the RA checks
      payload-equality *before* verifying any signature); for non-JOSE schemes (lei CESR) the
-     signed message is the decoded bytes. Canonicalization-mismatch interop failures fail closed
-     at the payload-equality check, before any signature is verified.
+     signed message is the decoded bytes; a profile whose signing codec takes a text message
+     (`ens`) instead signs the served `signingInput` string itself, as its profile states. For
+     JWS schemes, canonicalization-mismatch interop failures fail closed at the payload-equality
+     check, before any signature is verified.
 3. The RA verifies the proof(s) against the **authoritatively resolved** key(s), with `alg`
    pinned to the resolved key type (alg-confusion defense), confirms the `nonce` is unexpired and
    unconsumed, and consumes it **in the same transaction that flips the row state** — a
@@ -173,8 +163,7 @@ bound to **this object and operation** (anti-replay, anti-cross-use).
 the `did:key` string, or established by an ACDC credential chain for `lei`. A key handed over in
 the request body would only prove "the registrant holds the key they sent," which says nothing
 about the identifier. The `kid` is a *selector* into the resolved key set; the signature is
-always checked against the resolved key. (FQDN is the apparent exception that proves the rule:
-its key arrives in a CSR but is trusted only after ACME binds it to the domain.) The `kid` lives
+always checked against the resolved key. The `kid` lives
 in the JWS protected header as a pragmatic choice (JWS is the envelope the DID/JOSE ecosystem
 emits; it keeps `alg`+`kid`+payload+signature one self-describing unit); a wrong selector
 fails closed against the wrong resolved key and can never redirect to another identifier's key,
@@ -199,7 +188,7 @@ identity row. No dead-end state, no separate re-challenge route.
 
 Only kinds with a *writable location* need the interactive identifier-control round-trip. Exactly
 one identity in this version has one: the **FQDN primary**, whose location challenge is the
-existing ACME DNS-01 flow on the agent-registration path (the [fqdn profile](identity-profiles/fqdn.md)).
+domain validation on the agent-registration path (the [fqdn profile](identity-profiles/fqdn.md)).
 
 A `did:web` identity carries **no** location axis: control of a DID *is* possession of its listed
 keys, and a who-identity's `did.json` legitimately lives wherever the operator's identity lives
@@ -209,15 +198,9 @@ location check would be ANS requiring more than the DID method itself defines as
 v0.1.0 `.well-known/ans-did-web-challenge.txt` flow is therefore **removed**, along with the
 rev-3 host-match rule — see the did:web profile.)
 
-Consequence for implementations: a `LocationChallenger` interface would have exactly one
-implementer today (ACME, already in the FQDN lifecycle), so the interface is **not introduced**.
-The location axis is a concept here; it becomes a seam when a second real implementer arrives.
-
 ### 3.4 Seal the proof, not the claim
 
-The RA MUST NOT emit an attestation naming an identifier until key control (and, for the FQDN
-primary, identifier control) has returned clean. The sealed attestation records *that control was
-proven, of which keys, by what method, when* — self-verifyingly for the public-key schemes (§8).
+The RA MUST establish control under the applicable profile before sealing the identifier. A Verified Identity attestation records the proven keys, method and time (§8). An agent attestation records the FQDN and certificates authorized under ANS-1. Importing a certificate makes no claim that the submitting owner holds its private key.
 "Resolution" survives only as an *internal step* of key control for fetch-based kinds (`did:web`
 fetches the document to check signatures against, then discards it). Keys are sealed in the
 identity's events, never persisted as live row state (§4, key transience).
@@ -288,7 +271,7 @@ row state stands. If the TL *rejects* the event (a producer-side bug), the opera
 (`502 TL_REJECTED_EVENT`). Consequence: the RA row can never be ahead of the log — anything the
 RA reports as set up is resolvable in the TL at that moment.
 
-This mirrors the rule ANS-1 §4.2 applies to agent activation (an agent MUST NOT activate without
+This mirrors the rule ANS-1 §4.3 applies to agent activation (an agent MUST NOT activate without
 a sealed event). The RA serializes concurrent verify attempts on one nonce with a short-TTL
 provisional **claim** taken before the seal round trip (a second concurrent attempt gets
 `409 VERIFICATION_IN_FLIGHT`); failed attempts release the claim. Revoke and link/unlink commit
@@ -312,9 +295,9 @@ identity gets nothing.
 status; the TL-computed read-time badge states `WARNING`/`EXPIRED` are not registration statuses,
 so they do not appear here — but the §8.2 visibility predicate, which reads the TL badge status,
 additionally treats `WARNING` as live.) Terminal agents (`REVOKED`/`EXPIRED`/`FAILED`) and
-pre-activation agents are rejected with `AGENT_NOT_LINKABLE` (a terminal link is dead on arrival
-under the §8.2 predicate; a pre-activation agent has no sealed presence to join). `DEPRECATED` is
-deliberately linkable: it still serves during migration and the who remains true.
+pre-activation agents are rejected with `AGENT_NOT_LINKABLE`, even if the TL has already sealed
+`AGENT_REGISTERED` while the RA is still awaiting acknowledgement. A `DEPRECATED` registration remains
+linkable while it serves during migration.
 
 **No link signature.** Within one owner, a link asserts a fact the owner gate already establishes
 — these ARE the owner's agents and identity; the only *false* binding (cross-owner) is blocked by
@@ -422,27 +405,28 @@ before signing, keyed by `identityId` — carries:
 | `kind` | enum `did:web` \| `did:key` \| `lei` \| `ens` | every event |
 | `value` | string (canonical identifier) | every event |
 | `timestamp` | string (RFC 3339) | every event |
-| `keys[]` | array of `ProvenKey` | `IDENTITY_VERIFIED`, `IDENTITY_UPDATED` (required, non-empty) |
+| `keys[]` | array of `ProvenKey` (`AccountProvenKey` for `ens`) | `IDENTITY_VERIFIED`, `IDENTITY_UPDATED` (required, non-empty) |
 | `verifiedAt` | string (RFC 3339) | `IDENTITY_VERIFIED`, `IDENTITY_UPDATED` (required) |
 | `providerId` | string (the who's owner) | `IDENTITY_VERIFIED`, `IDENTITY_UPDATED` (required) |
 | `proofMethod` | enum `did-web-sig` \| `did-key-sig` \| `lei-vlei-acdc` \| `ens-account-sig` | proof events |
 | `previousValue` | string (pre-rotation identifier) | `IDENTITY_UPDATED` |
 | `revokedAt` | string (RFC 3339) | `IDENTITY_REVOKED` (required) |
 | `ansIds[]` | array of agent ids (the whole batch) | `IDENTITY_LINKED`, `IDENTITY_UNLINKED` (required, non-empty) |
-| `raId` | string | optional, all |
+| `raId` | string identifying the RA instance that signed the event | optional, all |
 
 **Per-type required-field matrix** (the closed contract a conformance check enforces):
 
 | Event type | Requires | Forbids |
 | --- | --- | --- |
-| `IDENTITY_VERIFIED` / `IDENTITY_UPDATED` | non-empty `keys[]` (each a verbatim verification method with an `id`, plus `signedProof`), `verifiedAt`, `providerId` | `ansIds[]` |
+| `IDENTITY_VERIFIED` / `IDENTITY_UPDATED` | non-empty `keys[]` (each a verbatim verification method with an `id`, plus `signedProof`; for `ens`, one `AccountProvenKey`), `verifiedAt`, `providerId` | `ansIds[]` |
 | `IDENTITY_REVOKED` | `revokedAt` | `ansIds[]` |
 | `IDENTITY_LINKED` / `IDENTITY_UNLINKED` | non-empty `ansIds[]` | — |
 
 A **`ProvenKey`** is `{verificationMethod, signedProof}`: the `verificationMethod` is the source's
 object quoted verbatim (§8.4), and `signedProof` is the registrant's compact JWS over the served
-`IdentityProofInput` (the `lei` thumbprint-only variant is the documented exception — see the lei
-profile). Worked `IDENTITY_VERIFIED` example (a `did:web` identity with one proven P-256 key):
+`IdentityProofInput` (see the [ENS profile](identity-profiles/ens.md) for `AccountProvenKey` and
+the [LEI profile](identity-profiles/lei.md) for its planned thumbprint-only variant).
+Worked `IDENTITY_VERIFIED` example (a `did:web` identity with one proven P-256 key):
 
 ```json
 {
@@ -501,7 +485,7 @@ status) and ANS SDKs honor it for validation — which is why it appears here bu
 registration-status link gate. Within a visible entry, the identity's own status is reported
 as-is:
 
-- A `VERIFIED` identity carries its current proven `keys[]` (verbatim verification methods, §8.4)
+- A `VERIFIED` identity carries its current proven `keys[]` (verification methods as sealed, §8.4)
   and `keysLogId` — the `logId` of the `IDENTITY_VERIFIED`/`IDENTITY_UPDATED` seal those keys are
   quoted from.
 - A `REVOKED` identity **stays listed** with `identityStatus: REVOKED` and `keys[]` omitted — a
@@ -537,23 +521,24 @@ legitimate flow appends to a revoked identity's stream (re-registration mints a 
 
 ### 8.4 Seal-verbatim rule
 
-Each proven key is sealed as the **verification method exactly as the identifier published it** —
-`id`, `type`, `controller`, and the key material in whichever representation the source used
-(`publicKeyJwk`, or `publicKeyMultibase` for Multikey documents) — copied member-for-member,
-values untouched, alongside the signed challenge. **No derived values are sealed**: no
+For JWS schemes, each proven key is sealed as the **verification method exactly as the identifier
+published it** — `id`, `type`, `controller`, and the key material in whichever representation the
+source used (`publicKeyJwk`, or `publicKeyMultibase` for Multikey documents) — copied
+member-for-member, values untouched, alongside the signed challenge. **No derived values are sealed**: no
 thumbprints, no re-encodings, no normalization. Derivations are computed at read time from the
 sealed source and can always be recomputed; a sealed derivation is just one more thing that can
 disagree with it. A third-party verifier checks operator signatures from the badge alone
 (byte-recompute the `IdentityProofInput`, verify the JWS against the sealed method, reject
 unrecognized `crit` headers per RFC 7515 §4.1.11) — no audit walk, no trust in the RA. The
 profile names which representation it seals; `lei` is the deliberate exception (subject AID + key
-thumbprint only — the ACDC is PII and KERI's KEL is the authoritative key history).
+thumbprint only — the ACDC is PII and KERI's KEL is the authoritative key history). `ens` seals
+an account method constructed from the resolved owner, with the signature, `proofEncoding`, and
+served `signingInput` ([ENS profile §4](identity-profiles/ens.md#4-seal-tier--resolved-account-method)).
 
 ## 9. The who, the what, and the FQDN primary anchor
 
 An agent registration (ANS-1) is anchored to exactly **one mandatory FQDN primary anchor**, the
-agent's `agentHost`, proven at registration by the [fqdn profile](identity-profiles/fqdn.md)'s
-two-axis gate (ACME identifier control + CSR key control). That FQDN is the **what** — it is not a
+agent's `agentHost`, covered by the authenticated owner's domain proof under the [fqdn profile](identity-profiles/fqdn.md). That FQDN is the **what** — it is not a
 Verified Identity, is not addressable through the identity API, and is managed only through the
 registration lifecycle. FQDN-primacy is a **policy** (`a registration's primary anchor MUST be
 fqdn`), not a structural limit; the gate and the identity object are kind-agnostic, so the day
@@ -586,14 +571,14 @@ enums it feeds (§10.3).
 
 | Kind | Profile | Requirement | Axes | Seal tier | Status |
 | --- | --- | --- | --- | --- | --- |
-| `fqdn` (agent primary) | [fqdn](identity-profiles/fqdn.md) | Required | identifier (ACME) + key (CSR) | n/a (cert-bound) | Active |
+| `fqdn` (agent primary) | [fqdn](identity-profiles/fqdn.md) | Required | owner domain control (ANS-1), credential possession at use (ANS-6) | n/a (cert-bound) | Active |
 | `did:web` | [did-web](identity-profiles/did-web.md) | Optional | key only (multi-key) | verbatim verification method | Active |
 | `did:key` | [did-key](identity-profiles/did-key.md) | Optional | key only | verbatim verification method (derived Multikey) | Active |
 | `lei` | [lei](identity-profiles/lei.md) | Optional | key only (vLEI-validated) | thumbprint-only (AID + key thumbprint) | Postponed |
 | `did:plc` | [did-plc](identity-profiles/did-plc.md) | Optional | key only (multi-key) | verbatim verification method | Deferred (sketch) |
 | `did:ethr` / `did:pkh` | [did-ethr](identity-profiles/did-ethr.md) | Optional | key only (EIP-712 / ERC-1271) | verbatim verification method | Deferred (sketch) |
 | `did:ion` | [did-ion](identity-profiles/did-ion.md) | Optional | key only (multi-key) | verbatim verification method | Deferred (sketch) |
-| `ens` | [ens](identity-profiles/ens.md) | Optional | key only (EIP-712 / ERC-1271, name-owner signature) | verbatim verification method | Postponed |
+| `ens` | [ens](identity-profiles/ens.md) | Optional | key only (EIP-712 / EIP-191; ERC-1271 for contract accounts) | resolved account method (CAIP-10) | Postponed |
 
 > `fqdn` is the agent's primary anchor proven on the ANS-1 registration path — it is **not** a
 > `/v2/ans/identities` dispatch kind. It sits in this registry only as the archetype the
@@ -624,8 +609,8 @@ Every profile document MUST specify, in this order:
    ("passes" = every listed check clean; the seal happens only then).
 3. **Key source** — where the authoritative key(s) are resolved/decoded/presented from, and the
    `kid`/key-selection rules.
-4. **Seal tier** — verbatim verification method, or thumbprint-only, and exactly what is sealed
-   (§8.4).
+4. **Seal tier** — verbatim verification method, thumbprint-only, or account method, and
+   exactly what is sealed (§8.4).
 5. **Freshness and monitoring** — the ANS-5 re-check cadence and the integrity signal.
 6. **Lifecycle specifics** — rotation, revocation, re-proof, anything kind-specific.
 7. **Outbound-fetch safety** — for fetch-based kinds, the SSRF/egress controls.
@@ -679,8 +664,8 @@ exactly as specified.
 Every ANS-0 conformant RA:
 
 1. Proves the agent's FQDN primary anchor through the proof-of-control gate (§3) — sealing the
-   primary anchor only on proven control (the two-axis ACME + CSR form of the
-   [fqdn profile](identity-profiles/fqdn.md)), never on resolution alone.
+   primary anchor only on proof of domain control for the owner, under the
+   [fqdn profile](identity-profiles/fqdn.md).
 2. Whenever it seals *any* identity attestation — the agent's primary anchor always, a Verified
    Identity only where §12.2 is implemented — seals only after control is proven (§3), never on
    resolution.
@@ -694,7 +679,7 @@ An RA that implements only the mandatory core exposes no `/v2/ans/identities` ro
 An RA **MAY** implement the Verified Identity surface (the who). An RA that does **MUST**:
 
 1. Serve the `IdentityProofInput` signing input itself (§3.2); never require clients to
-   canonicalize; check payload-equality before verifying signatures.
+   canonicalize; for JWS schemes, check payload-equality before verifying signatures.
 2. Support at least one who-identity profile from the §10.1 registry, dispatch by the profile's
    selection rule, and return `IDENTIFIER_KIND_UNSUPPORTED` for kinds it has not enabled.
    *Which* who-profiles to support is the RA's choice; supporting any given kind is optional, but
@@ -708,8 +693,8 @@ An RA **MAY** implement the Verified Identity surface (the who). An RA that does
 
 ### 12.3 Verifier
 
-A conformant **verifier** reconstructs and checks proofs from sealed events alone (§8.4), and
-treats a `REVOKED` identity as revoked regardless of any later stream entry (§8.3).
+A conformant **verifier** reconstructs and checks proofs from sealed events per the profile
+(§8.4), and treats a `REVOKED` identity as revoked regardless of any later stream entry (§8.3).
 
 ## 13. Security considerations
 

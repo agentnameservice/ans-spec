@@ -1,15 +1,9 @@
 # Agent Name Service (ANS)
 
-My company's payment agent receives an instruction to wire $50,000 to a supplier's
-invoicing agent. The payment agent must decide: does this agent actually belong to
-the supplier, or has someone stood up a convincing fake? And if the site is
-legitimate, has the supplier's code changed since my last transaction?
-
-ANS answers both questions. It anchors every agent's identity to a domain name
-whose ownership has been verified, issues a version-bound certificate that records
-which code is running, and seals every lifecycle event into a Transparency Log
-where entries cannot be altered after the fact. The standard is open and the
-services are federated, but the identity always anchors to a domain name.
+A payment agent receives an instruction from a supplier's invoicing agent. How can it check
+which service it is talking to? ANS ties a registration to a verified domain and publishes
+the certificates authorized for that registration in a Transparency Log. A peer can use that
+signed history and current status to verify the credential presented on a connection.
 
 ## Specifications
 
@@ -19,8 +13,8 @@ The ANS protocol is split across seven layered specifications under [`spec/`](sp
 | --- | --- | --- |
 | ANS-0 | [`spec/ans-0-identity-anchor.md`](spec/ans-0-identity-anchor.md) | The proof-of-control gate, Verified Identities, identity profiles |
 | ANS-1 | [`spec/ans-1-registration.md`](spec/ans-1-registration.md) | Registration aggregate, lifecycle, event set |
-| ANS-2 | [`spec/ans-2-versioned-naming.md`](spec/ans-2-versioned-naming.md) | ANSName URI form, Identity Certificate URI SAN binding, mTLS |
-| ANS-3 | [`spec/ans-3-dns-publication.md`](spec/ans-3-dns-publication.md) | DNS publication, record styles, DANE, anchor-conditional emission |
+| ANS-2 | [`spec/ans-2-versioned-naming.md`](spec/ans-2-versioned-naming.md) | Registration names and certificate bindings |
+| ANS-3 | [`spec/ans-3-dns-publication.md`](spec/ans-3-dns-publication.md) | DNS publication, record styles, operator-managed DANE, anchor-conditional emission |
 | ANS-4 | [`spec/ans-4-transparency.md`](spec/ans-4-transparency.md) | SCITT statements and receipts, Transparency Log, checkpoints and tiles, HCS anchoring |
 | ANS-5 | [`spec/ans-5-integrity-monitoring.md`](spec/ans-5-integrity-monitoring.md) | `VerificationWorker`, integrity reporting |
 | ANS-6 | [`spec/ans-6-agent-authentication.md`](spec/ans-6-agent-authentication.md) | Agent-to-agent authentication: badge/SCITT verification tiers, mTLS and DPoP (RFC 9449) caller methods |
@@ -32,6 +26,15 @@ Worked examples for ANS-1 live at [`spec/examples/ans-1-examples.md`](spec/examp
 threat modeling framework to the ANS architecture. Maps threats and mitigations
 across all seven layers, from foundation models through the agent ecosystem,
 using a concrete multi-agent travel-booking scenario.
+
+### Citing the specifications
+
+For ANS-0 through ANS-6 and the DNS discovery profiles, link to the document at a
+specific commit SHA to cite its exact working text. An individual document may be
+marked `Draft` when its text is provisional.
+
+To cite a published specification release, use its `spec-vMAJOR.MINOR` tag as defined in
+[ANS governance §6.3](https://github.com/agentnameservice/governance/blob/main/GOVERNANCE.md#63-specification-releases).
 
 ## Related
 
@@ -51,21 +54,40 @@ sender is not who they claim. Not an ANS protocol feature.
 
 ## API
 
-- [OpenAPI specification](https://developer.godaddy.com/doc/endpoint/ans)
-  (human-readable)
-- [Machine-readable OpenAPI](https://developer.godaddy.com/swagger/swagger_ans.json)
+The OpenAPI contracts and conformance schemas live under [`api/`](api/):
+
+- [`api/api-spec-v2.yaml`](api/api-spec-v2.yaml) — Registration Authority management API
+- [`api/api-spec-tl-v2.yaml`](api/api-spec-tl-v2.yaml) — Transparency Log API
+- [`api/identity-event-schema-v2.json`](api/identity-event-schema-v2.json) — sealed Verified-Identity event (V2)
+- [`api/tl-response-schema-v2.json`](api/tl-response-schema-v2.json) — Transparency Log entry (V2)
+- [`api/tl-response-schema-v3.json`](api/tl-response-schema-v3.json) — Transparency Log agent entry (V3)
+
+## Registries
+
+[`registries/known-registries.json`](registries/known-registries.json) is a directory of public
+registries (a Registration Authority and its Transparency Log, per environment) that tooling can
+offer by name; [`registries/README.md`](registries/README.md) describes the entries. Being listed
+is not an endorsement, it does not make a registry trusted, and no entry is a default.
 
 ## SDKs
 
-- [ans-sdk-rust](https://github.com/godaddy/ans-sdk-rust)
-- [ans-sdk-go](https://github.com/godaddy/ans-sdk-go)
-- [ans-sdk-java](https://github.com/godaddy/ans-sdk-java)
+- [ans-sdk-rust](https://github.com/agentnameservice/ans-sdk-rust)
+- [ans-sdk-go](https://github.com/agentnameservice/ans-sdk-go)
+- [ans-sdk-java](https://github.com/agentnameservice/ans-sdk-java)
 
 ## Origin
 
 This architecture builds on "Agent Name Service for Secure AI Agent Discovery"
 by Narajala, Huang, Habler, and Sheriff (OWASP), contributed to the IETF as
 an internet-draft (draft-narajala-ans).
+
+## Contributing
+
+This repository follows [ANS governance](https://github.com/agentnameservice/governance/blob/main/GOVERNANCE.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidance and
+[MAINTAINERS.md](MAINTAINERS.md) for the repository's Maintainers.
+The [Code of Conduct](CODE_OF_CONDUCT.md) applies to participation;
+report vulnerabilities privately using [SECURITY.md](SECURITY.md).
 
 ## License
 

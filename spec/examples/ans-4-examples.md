@@ -1,6 +1,6 @@
 # ANS-4 worked examples (sealed envelope, TL badge response, revocation event, producer key registration)
 
-Non-normative worked examples for ans-4-transparency. Implementers MAY use these as fixtures or schema cross-checks. All payloads use the **V2 TL response format**: `schemaVersion: "V2"`, certificates as `identityCerts[]` / `serverCerts[]` arrays, `dnsRecordsProvisioned` as an array of `{name, type, data}` objects, and the inclusion proof carried as `merkleProof`.
+These examples show a V3 agent entry, its badge, and a later revocation. See the [ANS-1 registration example](ans-1-examples.md) for a complete activation event.
 
 ## A.1 Sealed envelope and append response
 
@@ -17,7 +17,7 @@ bytes form the Merkle leaf (`SHA-256(0x00 ‖ JCS(envelope))`, [ANS-4 §3](../an
       "signature": "eyJhbGciOiJFUzI1NiJ9..."
     }
   },
-  "schemaVersion": "V2",
+  "schemaVersion": "V3",
   "signature": "eyJhbGciOiJFUzI1NiIsImtpZCI6InRsLXNpZ24ifQ...",
   "status": "SEALED"
 }
@@ -50,7 +50,7 @@ leaf rather than appending a new one.
 
 ```json
 {
-  "schemaVersion": "V2",
+  "schemaVersion": "V3",
   "status": "ACTIVE",
   "merkleProof": {
     "leafIndex": 1234567,
@@ -63,7 +63,7 @@ leaf rather than appending a new one.
   "payload": {
     "logId": "550e8400-e29b-41d4-a716-446655440000",
     "producer": {
-      "event": "...same as ANS-1 A.1 (V2 event)...",
+      "event": "...same as ANS-1 A.1 (V3 event)...",
       "keyId": "id-B",
       "signature": "eyJhbGciOiJFUzI1NiJ9..."
     }
@@ -74,7 +74,7 @@ leaf rather than appending a new one.
 
 | Field | Contents |
 | --- | --- |
-| `schemaVersion` | `V2` |
+| `schemaVersion` | `V3` |
 | `status` | Computed at query time, not stored in the sealed event: `ACTIVE`, `DEPRECATED`, `REVOKED`, `EXPIRED`, `WARNING` (certificate approaching expiry), or `UNKNOWN` |
 | `merkleProof` | Inclusion proof. `leafHash` is hex of the RFC 6962 leaf hash; `rootHash` and each `path` entry are standard base64. `treeVersion` is `1`, reserved to roll forward on breaking tree changes |
 | `payload.logId` | TL entry identifier (UUIDv7) |
@@ -83,19 +83,22 @@ leaf rather than appending a new one.
 | `payload.producer.signature` | RA's detached JWS over the inner event, retained for forensic purposes |
 | `signature` | TL's detached JWS attestation over the JCS-canonical `payload` |
 
-`merkleProof.path` holds log₂(`treeSize`) hashes (about 30 for a billion events, under 1KB). The JSON `merkleProof` and the binary COSE receipt at `GET /v1/agents/{agentId}/receipt` carry the same proof with identical verification semantics ([ANS-4 §5.2](../ans-4-transparency.md#52-receipts-status-tokens-checkpoints)).
+`merkleProof.path` holds log₂(`treeSize`) hashes (about 30 for a billion events, under 1KB).
+The badge proves inclusion of the selected event. The COSE receipt at `GET /v1/agents/{agentId}/receipt`
+proves inclusion of the latest sealed event. If the latest event is a historical `FAILED` renewal,
+the receipt proves that renewal while the badge proves the preceding eligible event. Verify each
+proof against its own leaf and checkpoint ([ANS-4 §5.2](../ans-4-transparency.md#52-receipts-status-tokens-checkpoints)).
 
-## A.3 Revocation event — V2 TL format
+## A.3 Revocation event — V3 TL format
 
 ```json
 {
   "ansId": "550e8400-e29b-41d4-a716-446655440000",
-  "ansName": "ans://v1.5.0.support.example.com",
+  "ansName": "ans://support.example.com",
   "eventType": "AGENT_REVOKED",
   "agent": {
     "host": "support.example.com",
-    "name": "Acme Support Agent",
-    "version": "1.5.0"
+    "name": "Acme Support Agent"
   },
   "revocationReasonCode": "CESSATION_OF_OPERATION",
   "revokedAt": "2025-11-20T14:00:00Z",
@@ -105,7 +108,8 @@ leaf rather than appending a new one.
 }
 ```
 
-The revocation event carries no `attestations` block — it records the transition (`revocationReasonCode`, an RFC 5280 reason name token, and `revokedAt`) against the same `ansId` whose `AGENT_REGISTERED` leaf holds the attested state.
+The event identifies the registration by `ansId` and records the time and reason for
+revocation. It can omit `attestations` in either V2 or V3.
 
 ## A.4 Producer key registration
 
@@ -116,8 +120,33 @@ The TL producer-key admin API (`POST /internal/v1/producer-keys`, admin-gated) u
 | `key_id` | Unique key identifier, chosen by the operator |
 | `public_key_pem` | PEM-wrapped SPKI public key |
 | `algorithm` | Signing algorithm (`ES256`) |
-| `ra_id` | RA instance identifier |
+| `ra_id` | Runtime identifier of the RA instance that will use this key |
 | `valid_from` | Start of validity period (required; must precede `expires_at`) |
 | `expires_at` | End of validity period (required) |
 
 The TL returns the `key_id`, `status`, and a `fingerprint` of the registered key. A duplicate `key_id` is rejected (409).
+
+Suppose instance `id-A` signs an activation and a replacement instance `id-B` later signs
+a renewal for the same registration. After enrolling `id-B` and its key, the TL verifies
+the renewal with that key and applies the renewal rules to the existing registration.
+It rejects a submission whose protected `raid` names `id-B` but whose body names `id-A`.
+
+## A.5 A registration's first V3 event
+
+An owner asks to add an imported Identity Certificate to a V2 registration. The RA
+has no eligible domain proof and returns `409 DOMAIN_VALIDATION_REQUIRED`. The owner
+completes a DNS-01 challenge and retries the addition. The RA records `ACME-DNS-01`
+and signs a V3 renewal with the imported leaf and the complete certificate sets.
+Once the event seals, the badge serves it under the same registration ID.
+
+If the challenge fails, the RA leaves the addition uncommitted. The owner can still
+retire a binding when the log can verify the removal against the prior snapshot
+([ANS-1 A.7](ans-1-examples.md#a7-certificate-retirement-with-no-recorded-domain-validation-method)).
+That retirement can be the registration's first V3 event. If the owner revokes the
+registration instead, the RA can sign the V3 revocation even with a renewal pending.
+
+A pending registration may already have a signed V2 activation when the RA adopts V3.
+The RA submits that activation on the V2 route, even if this is its first delivery.
+If the acknowledgement was lost, an exact retry returns the original log entry.
+If the activation is still unsigned, the RA signs it in V3. If the validation method
+is missing, the owner completes a fresh challenge before activation.

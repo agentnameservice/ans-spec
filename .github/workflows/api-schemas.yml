@@ -1,0 +1,38 @@
+---
+name: API schemas
+
+on:
+  push:
+    paths:
+      - "api/**"
+      - ".github/workflows/api-schemas.yml"
+  pull_request:
+    paths:
+      - "api/**"
+      - ".github/workflows/api-schemas.yml"
+  merge_group:
+
+permissions: { }
+
+jobs:
+  test:
+    name: Test API schemas
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Install jsonschema
+        run: python3 -m pip install "jsonschema==4.26.0"
+
+      - name: Test the schemas
+        run: python3 -I -m unittest discover -s api

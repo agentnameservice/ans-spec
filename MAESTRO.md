@@ -42,21 +42,21 @@ Agent B → Agent C (tour specialist, RA-registered)
 Your initial agent (a Claude Code session, for example) discovers and connects to a trip-planning agent (Agent B).
 The interaction operates at two security levels.
 
-The channel uses mTLS with Agent B's Identity Certificate,
-a version-bound credential issued by the RA's private certificate authority,
-binding the connection to a specific agent version and FQDN.
+In this example the parties use mTLS. The client proves possession of its key during
+the handshake. The callee checks the client certificate against the caller's current ANS
+registration, and the caller verifies Agent B's Server Certificate.
 Messages are signed with JWS for non-repudiation:
 the trip request from Claude Code and the proposed itinerary from Agent B each carry a verifiable signature.
 
 The Transparency Log (TL) operates as a SCITT Transparency Service
 (Supply Chain Integrity, Transparency and Trust; RFC 9943)
 and issues binary COSE (CBOR Object Signing and Encryption) receipts as proof of inclusion.
-When Agent B's ANS Trust Card
-(the metadata document hosted at the agent's domain, describing its capabilities and trust artifacts)
-carries a stapled receipt,
-Claude Code verifies it locally using only the TL's public key, without contacting the RA or the TL.
+When Agent B presents its receipt and status token in the `X-SCITT-Receipt` and `X-ANS-Status-Token`
+HTTP headers ([ANS-6 §4.6](spec/ans-6-agent-authentication.md#46-http-header-transport-and-refresh)),
+Claude Code verifies them locally using only the TL's public key, without contacting the RA or the TL
+(the SCITT tier, [ANS-6 §3.2](spec/ans-6-agent-authentication.md#32-verification-tiers)).
 `[PROPOSED]` The Trust Index scores receipt presence as an integrity signal;
-stapled receipts are the strongest delivery mode.
+receipts presented with the request are the strongest delivery mode.
 
 ## Secure sub-contracting (Agent B → Agent C)
 
@@ -145,8 +145,9 @@ The Trust Index's safety dimension scores data egress policy:
 `LOCAL_ONLY` (inference runs on-device, no external calls),
 `RESTRICTED` (data sent only to named partners), or `OPEN` (no restrictions).
 An agent declaring `LOCAL_ONLY` inference can cryptographically attest that claim through a TEE quote.
-The ANS Trust Card's `verifiableClaims` array carries references to
-compliance certifications (SOC 2, HIPAA, GDPR) that govern data handling.
+ANS does not itself carry compliance certifications (SOC 2, HIPAA, GDPR) that govern data handling;
+a Trust Index can weigh them as external signals, while ANS seals only control-proven
+Verified Identities linked to the agent ([ANS-0](spec/ans-0-identity-anchor.md)).
 
 ## Layer 3: Agent Frameworks
 
@@ -163,12 +164,13 @@ Secure connections alone are insufficient.
 The framework governing agent actions requires input validation and sandboxing.
 
 **ANS mitigations.**
-Each protocol listed in the ANS Trust Card links to its own JSON Schema,
-making capability contracts explicit and verifiable.
-The SDK translates Protocol Cards (A2A Agent Cards, MCP Server Cards, OpenAPI documents)
-into Registration Metadata (the RA's normalized representation of the agent's capabilities)
-that the RA seals.
-The Trust Index reads protocol-specific definitions from the Trust Card's endpoint data
+Each registered endpoint can declare a `metaDataUrl` for its protocol metadata document
+(an A2A Agent Card, MCP Server Card, or OpenAPI document) and a `metaDataHash` of that document
+([ANS-1 §4.1](spec/ans-1-registration.md#41-step-1--pending-registration)).
+The RA seals the hash into the TL entry's `attestations.metadataHashes` map,
+making the capability contract explicit and verifiable:
+a verifier or monitor that fetches the document can detect any change since registration.
+The Trust Index reads protocol-specific definitions from those sealed metadata documents
 and scores behavior: protocol adherence, interop compliance, and dispute rate.
 
 ## Layer 4: Deployment and Infrastructure
@@ -209,7 +211,7 @@ Rather than preventing attacks, it detects threats that bypass other layers and 
 
 | Threat | Scenario | Mitigation |
 | :--- | :--- | :--- |
-| **Undetected Malicious Activity** | A prompt injection makes Agent B book an expensive non-refundable flight. Without monitoring, the action goes unnoticed for days. | The Agent Integrity Monitor (AIM) continuously verifies DNS records, ANS Trust Card integrity, and schema hashes for active agents. |
+| **Undetected Malicious Activity** | A prompt injection makes Agent B book an expensive non-refundable flight. Without monitoring, the action goes unnoticed for days. | The Agent Integrity Monitor (AIM) continuously verifies DNS records, Server Certificate fingerprints, and per-endpoint metadata hashes for active agents ([ANS-5 §4](spec/ans-5-integrity-monitoring.md#4-verification-checks)). |
 | **Ecosystem Integrity Failure** | Agent C's DNS is hijacked and its `_ans` record points to a fake agent. | The AIM detects the discrepancy and triggers remediation. Without monitoring, Agent B would trust and connect to the imposter. |
 | **Lack of Forensic Audit Trail** | A user complains Agent B booked a tour they never authorized. No detailed logs exist. | It is impossible to investigate. The company cannot determine if it was user error, agent bug, or attack. |
 
@@ -218,7 +220,7 @@ Rather than preventing attacks, it detects threats that bypass other layers and 
 Layer 5's audit trails must trace a single user request across a multi-agent chain.
 
 ANS operates at the registration layer:
-the TL proves which agent version was registered, when, and with what certificates.
+the TL records which ANSName was registered, when, and with what certificates.
 COSE receipts prove those events were logged.
 The AIM verifies that live DNS and certificates still match what was sealed.
 
@@ -248,17 +250,19 @@ Guardrails, IAM, policy engines, and compliance checks apply from foundation mod
 | **Regulatory Non-Compliance** | Agent B stores your personal data on a server that violates GDPR data sovereignty requirements. | Fines, legal action, and reputational damage. |
 | **Internal Policy Violation** | Agent B's policy requires booking only tours with 4.5-star safety ratings. Due to a bug, it books a 3-star operator. | The agent violates its own safety policies. |
 | **Contractual Breach** | Agent B's contract with Agent C specifies minimal data sharing (name only). Instead, Agent B sends your full profile. | Breach of the data processing agreement. |
-| **Compromised RA Instance** | An attacker breaches one RA instance and issues fraudulent registrations for agents the RA never validated. | Agents with forged Identity Certificates enter the ecosystem. Clients that trust the RA's private CA accept them. |
+| **Compromised RA Instance** | An attacker breaches one RA instance and issues fraudulent registrations for agents the RA never validated. | A fraudulent registration can authorize an attacker's certificate in signed ANS evidence. |
 
 **ANS mitigations.**
 Every agent registration produces an auditable identity record in the Transparency Log.
-The Trust Index's safety dimension evaluates compliance certifications
-(SOC 2 Type II, HIPAA, ISO 27001) through the ANS Trust Card's `verifiableClaims` array.
-Each credential is verified against the issuer's DID (Decentralized Identifier,
-a URI that resolves to a document containing public verification keys).
+The Trust Index's safety dimension can evaluate compliance certifications
+(SOC 2 Type II, HIPAA, ISO 27001) as external signals, outside the ANS protocol.
+Within ANS, an operator's Verified Identities (for example a `did:web` DID, a Decentralized
+Identifier that resolves to a document containing public verification keys) are sealed only after
+the operator proves control of a key the identifier publishes
+([ANS-0 §3](spec/ans-0-identity-anchor.md#3-the-proof-of-control-gate)).
 
-Every TL entry records the `raId` of the RA instance that processed the registration.
-Auditors can isolate every event a compromised instance touched.
+The producer signature identifies the instance that signed each event by its `raId`.
+Auditors can identify the events signed by a compromised instance during that run.
 ADR 010 requires separation of duties:
 the RA's DNS permissions exclude TLSA write access,
 so a compromised RA cannot forge both the certificate and the matching DANE record.
@@ -290,7 +294,7 @@ This layer secures interactions between agents in a multi-agent, multi-provider 
 
 | Threat | Scenario | Mitigation |
 | :--- | :--- | :--- |
-| **Agent Impersonation** | A malicious agent claims to be Agent B but presents an invalid or self-signed certificate during the connection attempt from Claude Code. | mTLS with the Identity Certificate prevents this. The Identity Certificate, issued by a compliant RA, provides version-bound proof. |
+| **Agent Impersonation** | A malicious agent claims to be Agent B but presents an invalid or self-signed certificate during the connection attempt from Claude Code. | The callee verifies the actual TLS client certificate against the selected registration's current identity bindings and its own TLS trust policy. |
 | **Discovery Attack** | An attacker compromises Agent C's DNS and points its `_ans-badge` record to a phishing site. | The AIM and DNSSEC provide protection (see Appendix). Without continuous monitoring, Agent B would be directed to a malicious endpoint. |
 | **Sybil Attack** | An attacker creates 10,000 fake "tour provider" agents with bogus reviews to drown out legitimate providers in discovery results. | The RA's validation process (domain control, organizational checks) makes it costly to create fake identities at scale. |
 
@@ -305,19 +309,22 @@ Trust verification follows a progressive model:
 | Gold | Silver + Transparency Log verification | Three independent trust channels. |
 
 `[PROPOSED]` The Trust Index scores receipt delivery mode as an integrity signal:
-stapled receipts (embedded in the ANS Trust Card) are the strongest
+receipts presented in the `X-SCITT-Receipt` header are the strongest
 because they enable offline Gold-tier verification;
-sidecar receipts (fetched from the `_ans-badge` endpoint) require a network call;
+badges fetched through the `_ans-badge` record require a network call;
 absent receipts are the weakest.
 
-**`[PROPOSED]` Status Tokens.**
+**Status Tokens.**
 A receipt proves an agent was registered; it says nothing about whether the agent has since been revoked.
-The Status Token is a short-lived COSE_Sign1 structure signed by the RA,
-asserting the agent's current lifecycle state (ACTIVE, DEPRECATED, or REVOKED).
-The AHP refreshes it periodically and attaches it to the ANS Trust Card alongside the receipt.
+The status token ([ANS-6 §4.4](spec/ans-6-agent-authentication.md#44-status-token))
+is a short-lived COSE_Sign1 structure signed by the TL,
+asserting the registration's current lifecycle state (`ACTIVE`, `WARNING`, `DEPRECATED`, `EXPIRED`, or `REVOKED`).
+Each agent refreshes its own token and presents it in the `X-ANS-Status-Token` header alongside the receipt
+([ANS-6 §4.6](spec/ans-6-agent-authentication.md#46-http-header-transport-and-refresh)).
 Same principle as OCSP stapling: the server fetches proof of current validity
 so the client does not have to.
-When the token is absent or expired, the verifier falls back to Silver-level verification.
+When the token is absent or expired, the verifier applies its ANS-6 §9.4 policy:
+fall back to the badge tier, accept within a bounded grace window, or fail closed.
 
 **`[DRAFT:HCS-27]` HCS integration.**
 A client can verify the receipt's Merkle root against a public checkpoint on a Hiero consensus topic,
@@ -331,7 +338,7 @@ the architecture degrades gracefully.
 | Threat | Scenario | Impact | Mitigation |
 | :--- | :--- | :--- | :--- |
 | **Interop Handshake Failure** | Agent B tries to connect to a legacy Agent C. mTLS presents a certificate Agent C cannot validate. | The booking chain breaks. | The Trust Provisioner (distributes the private CA root to agents' trust stores) checks for Agent C's `_ans-badge` record. When absent, the SDK falls back to one-way TLS with out-of-band credentials. |
-| **Assurance Erosion** | The fallback succeeds, but Agent B has no cryptographic proof of Agent C's specific version. | A spoofing attack at Agent C's infrastructure could go undetected. | The fallback is an explicit downgrade. Trust rests on a shared secret rather than the Identity Certificate. A Gold-tier agent can refuse fallbacks and abort the connection. |
+| **Assurance Erosion** | The fallback succeeds, but Agent B has no cryptographic proof of Agent C's registered identity. | A spoofing attack at Agent C's infrastructure could go undetected. | The fallback is an explicit downgrade. Trust rests on a shared secret rather than the Identity Certificate. A Gold-tier agent can refuse fallbacks and abort the connection. |
 
 ### Multi-hop chain risks
 
@@ -372,7 +379,7 @@ An agent with verified funds and active insurance qualifies for `TRANSACTIONAL` 
 
 ## Conclusion
 
-Identity Certificates enable version-bound trust (Layer 7) while introducing a trust bootstrap challenge
+Identity Certificates authenticate possession of a registered credential (Layer 7) while introducing a trust bootstrap challenge
 managed by the Trust Provisioner and its fallback mechanisms (ADR 009).
 The TL's sealed events and COSE receipts provide registration-layer forensics (Layer 5);
 transaction-level tracing across hops depends on application-layer correlation
@@ -393,18 +400,10 @@ and HCS-14 cross-registry discovery `[DRAFT:HCS-14]` makes ANS agents visible to
 
 ### 1. How mTLS with Identity Certificates prevents impersonation
 
-Public-key cryptography ensures every agent has a public key and a secret private key.
-
-* **Mechanism:** During registration, the RA binds an agent's public key
-to its `ANSName` inside the Identity Certificate. The agent keeps the corresponding private key secret.
-During an mTLS handshake, the server challenges the connecting agent
-to prove it possesses the private key by signing unique data.
-Only the legitimate agent can produce this signature.
-An imposter without the secret key fails the challenge, terminating the connection.
-* **Analogy:** The Identity Certificate is a passport linking your photograph to your name.
-The mTLS challenge is a border agent requesting your live signature
-and comparing it to the one on file.
-An imposter with your photograph cannot replicate your signature.
+The mTLS handshake proves possession of the private key for the presented client certificate.
+The callee checks the certificate chain against its TLS policy and matches the full leaf
+fingerprint to fresh ANS evidence for the selected registration. A wildcard certificate can
+cover several hosts. Its DNS coverage alone does not identify which registration is calling.
 
 ### 2. How AIM and DNSSEC prevent discovery attacks
 
@@ -418,16 +417,12 @@ The AIM validates the chain of artifacts associated with a registration:
     with full DNSSEC validation.
     2. **Server Certificate Check.** TLS handshake to the FQDN;
     the extracted certificate fingerprint must match what the RA sealed in the TL.
-    3. **ANS Trust Card Integrity Check.** When the agent hosts an ANS Trust Card
-    and Registration Metadata was submitted at registration,
-    the AIM fetches the Trust Card from `/.well-known/ans/trust-card.json`,
-    hashes the content,
-    and compares against the hash the RA sealed at activation.
-    When Registration Metadata was not submitted,
-    a conforming AIM computes the baseline hash from the live Trust Card on first successful fetch.
-    4. **Schema Integrity Check.** Parses the ANS Trust Card,
-    fetches each `schema.url`, hashes the content,
-    and compares against the `schema.hash` in the Trust Card.
+    3. **Schema Integrity Check.** When per-endpoint `metaDataHash` values were submitted at registration,
+    the AIM fetches each endpoint's `metaDataUrl`, hashes the document,
+    and compares it against the protocol-keyed entry the RA sealed in the TL's
+    `attestations.metadataHashes` map
+    ([ANS-5 §4](spec/ans-5-integrity-monitoring.md#4-verification-checks)).
+    When no hash was submitted, the check does not apply.
 
     If any check fails, the AIM publishes a finding.
     The RA's remediation process requires corroborating reports from multiple independent monitors
@@ -444,18 +439,10 @@ and (3) checks that all referenced appendices have their correct seals.
 
 ### 3. How RA validation prevents Sybil attacks
 
-Sybil attacks require creating many fake identities cheaply.
-The RA's process makes this economically and operationally infeasible.
-
-* **Mechanism:** To obtain a single Identity Certificate,
-an attacker must prove control of a unique, globally registered domain name via the ACME challenge.
-For higher-trust agents, the Public CA performs organizational identity checks
-requiring legal documentation difficult to fake at scale.
-The Trust Index assigns identity grades (Basic, Verified, Premium)
-based on certificate type and principal binding strength.
-* **Analogy:** Similar to obtaining a driver's license.
-One person can provide the necessary documents for one license,
-but obtaining 10,000 valid licenses requires 10,000 unique sets of legitimate documents.
+A registration requires an authorized account and evidence of domain control. An account
+may use a validated parent domain for several registrations under ANS-1. Registration counts
+and the admission of a public certificate are therefore insufficient to establish how many
+independent operators a set of registrations represents.
 
 Reviews from Premium-grade agents
 (EV certificate, LEI or biometric principal binding)
@@ -483,7 +470,7 @@ Anyone with the TL's public key can do this offline.
     Once issued, the receipt never expires.
     If the agent is later revoked, a separate event records the revocation.
     The receipt continues to prove "was registered," not "is currently trusted."
-    `[PROPOSED]` The Status Token fills that gap.
+    The status token (ANS-6 §4.4) fills that gap.
 
 * **Proof size at scale.** The inclusion path contains log2(tree_size) hashes.
 At 1 billion events: approximately 30 hashes x 32 bytes = 960 bytes.

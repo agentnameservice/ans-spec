@@ -1,144 +1,175 @@
-# ANS-2: Versioned Naming
+# ANS-2: Agent Naming
 
-Status: DRAFT v1.0
-Spec: ANS-2 (Versioned Naming)
-Version: 0.2.0
-Date: 2026-07-15
-Audience: implementers adding semantic-version naming and Identity Certificate binding to an ANS Registration Authority
+Spec: ANS-2 (Agent Naming)
+Audience: implementers of ANS registration, discovery and verification
 
 ## 1. Scope
 
-Every registration declares a `version` and derives an ANSName ([ANS-1
-§4.1](ans-1-registration.md#41-step-1--pending-registration)). What is **optional** is the Identity
-Certificate: a registration MAY omit its Identity CSR and operate on its Server Certificate alone ([ANS-1
-§7.2](ans-1-registration.md#72-registrations-without-an-identity-certificate)). The identity-certificate
-surface of ANS-2 — the URI SAN binding and the mTLS semantics — applies when the certificate is
-present. An identity-bearing registration MAY roll its Identity Certificate via the rotation operation ([ANS-1
-§7](ans-1-registration.md#7-lifecycle-operations)); the registration's `agentId`, `agentHost`, and ANSName are
-unchanged across a roll, and a registration created without an Identity CSR cannot add one later.
-
-ANS-2 specifies:
-
-- The ANSName URI form (`ans://v<MAJOR>.<MINOR>.<PATCH>.<host>`) and version-coexistence rules.
-- The version field carried on emitted DNS records and Transparency Log events.
-- The Identity Certificate URI SAN binding, including the CSR-side requirement.
-- mTLS handshake semantics that consume the Identity Certificate.
-
-ANS-2 is FQDN-shaped. The Identity Certificate URI SAN encodes an ANSName whose host component is an FQDN — true by construction, since every ANSName is derived from the registration's `agentHost`.
+An ANSName identifies a registration for a service at a verified DNS hostname. The operator
+chooses at registration whether the name includes a software version (§2). Either form can serve
+an endpoint with a Server Certificate alone. An owner may authorize an Identity Certificate at
+registration or later to authenticate outbound calls. Certificate changes preserve the
+registration's name and identifier. ANS-1 defines
+[registration and lifecycle operations](ans-1-registration.md).
 
 ## 2. The ANSName
 
-`ans://v{version}.{agentHost}`
+| Registration request | Assigned ANSName |
+| --- | --- |
+| `agentHost = agent.example.com`, no `version` | `ans://agent.example.com` |
+| `agentHost = agent.example.com`, `version = 1.2.0` | `ans://v1.2.0.agent.example.com` |
 
-Example: `ans://v1.0.0.sentiment-analyzer.example.com`
+The name consists of `ans://`, an optional `v{version}.` prefix, and the canonical
+`agentHost`. It has no user information, port, path, query or fragment. A version has three
+unsigned decimal components separated by dots. Each component is either zero or begins with a
+nonzero digit. An operator choosing a version supplies the bare value in the registration
+request. Omitting the field selects the versionless form. An empty string or `null` is invalid.
 
-Every registration declares a version, so every registration has an ANSName; the name is constructed at registration ([ANS-1 §4.1](ans-1-registration.md#41-step-1--pending-registration)) and is consumed **permanently** — uniqueness is checked against all registration rows regardless of status, so a FAILED, EXPIRED, or cancelled attempt still holds its version and a retry must use a new one.
+The first three DNS labels are reserved for a version prefix when they match `v<digits>`,
+`<digits>`, `<digits>` and are followed by a dot. Readers recognize this prefix case-insensitively,
+validate the three components, and take the remainder as the registered host. All other names
+use the entire authority as the host. An RA MUST reject a versionless request for a host
+beginning with the reserved prefix, including one with leading zeroes in a component.
+For example, `v1.2.3.example.com` can be registered with an explicit version, while
+`v1.payments.example.com` can be registered either way.
 
-| Component | Constraints | Example |
-| --- | --- | --- |
-| **protocol** | Fixed. Always `ans` | `ans` |
-| **version** | Semantic version, numeric only: `major.minor.patch`. No pre-release or build-metadata suffixes. Prefixed with `v` | `v1.0.0` |
-| **agentHost** | FQDN per RFC 1123. Each label is at most 63 octets, uses LDH characters (letters, digits, hyphens), and does not begin or end with a hyphen | `sentiment-analyzer.example.com` |
+### 2.1 Hostname
 
-### 2.1 Length limits
+Use the canonical FQDN from the [fqdn profile](identity-profiles/fqdn.md), in lowercase ASCII
+with no trailing dot. The host has at least two labels and at most 253 octets. Each label is
+1–63 octets of letters, digits or hyphens and begins and ends with a letter or digit.
+These limits apply to the operational host before adding the scheme and optional version.
 
-`agentHost` MUST NOT exceed 253 octets (the RFC 1035 §2.3.4 domain-name limit) and MUST contain at
-least two labels. The ANSName has no separate length cap; its bound is derived — the fixed
-`ans://v` prefix, the version segment, and the host.
+### 2.2 Release information
 
-### 2.2 Registration metadata accompanying the ANSName
+Neither form attests which code, model or configuration handles a request. Operators can publish
+release information in service metadata. A release or change of display name leaves the assigned
+ANSName, FQDN and registration ID intact. A display name need not be unique.
 
-Two fields accompany the ANSName at registration but are not part of the identifier:
+One service may offer `/v1/a2a` and `/v2/a2a` concurrently on the same registered host. These
+are API paths. The registration advertises its endpoint under the applicable discovery profile.
+Changing an advertised URL, port or badge locator can require new DNS records.
 
-| Field | Max length | Required | Unique | Example |
-| --- | --- | --- | --- | --- |
-| `agentDisplayName` | 64 chars | Yes | No | `Acme Sentiment Analyzer` |
-| `agentDescription` | 150 chars | No | No | `Classifies customer-feedback prose as positive, neutral, or negative.` |
+### 2.3 Coexistence
 
-The display name is the human-readable label shown in discovery UIs. It supports spaces, capitalization, and special characters. The ANSName is the unique identifier; display names need not be unique, and the FQDN is shared by every version registered under it.
+One versionless name and distinct versioned names may coexist on a host. Each identifies a
+separate registration with its own ID, authorized credentials, status and signed history.
+A new registration does not rename, combine or retire any existing one.
 
-### 2.3 Supersession
+Within an RA, all ACTIVE or DEPRECATED registrations on one host MUST belong to the same
+owner account. This applies to both name forms. An activated registration that the TL reports
+as `EXPIRED` still holds its host until it is revoked, because its owner can recover it
+([ANS-1 §7.3](ans-1-registration.md#73-expiry)). The RA rejects a new request if a different
+account already holds the host (`409 AGENT_HOST_TAKEN`). Concurrent requests may be pending,
+but only one account may acquire the host at activation. A pending request reserves its exact
+name without granting its account rights to the rest of the host.
 
-Versions are independent registrations: a version bump is a new registration under the same `agentHost` with a new `version` ([ANS-1 §7](ans-1-registration.md#7-lifecycle-operations)). Consumers of the TL event stream reconstruct the version history for an `agentHost` by filtering the log on the host — each version's `AGENT_REGISTERED` event carries the full ANSName.
+When one account activates a registration on a host, the RA cancels every other account's
+pending request for that host. The RA marks the cancelled request `REVOKED` and resolves
+any activation already submitted to the TL under [ANS-1 §4.4](ans-1-registration.md#44-the-state-machine).
+A verify-acme or verify-dns call on a request cancelled for this reason returns
+`409 AGENT_HOST_TAKEN`.
 
-A patch bump may coexist for hours; a major version change may coexist for months. ANS-2 does not impose a retirement timeline. If the new registration fails validation, the old version remains ACTIVE.
+A request for a name that is assigned to another registration conflicts
+(`409 ANS_NAME_TAKEN`). A versioned name stays assigned after any accepted registration
+request, including one that failed before activation and one that was later revoked.
+
+A versionless name stays assigned while its registration is pending, ACTIVE or DEPRECATED.
+If a request expires, fails or is cancelled, the RA may release the name once it has
+established that `AGENT_REGISTERED` never sealed and cannot still seal. While the outcome
+is unknown, the name MUST remain reserved. If `AGENT_REGISTERED` sealed, even for a
+request the RA cancelled, the name becomes available only after the TL seals
+`AGENT_REVOKED` for that registration.
+
+A new registration under a released name gets its own ID and passes the usual domain checks.
+It does not inherit the earlier registration's signed history, certificates or linked
+identities. The earlier registration keeps its own ID and terminal status. The one-owner
+rule above still applies while another account holds the host.
+
+A released name can identify different registrations over time. A relying party that follows
+one registration keys on its registration ID, not on the name.
+
+A registration that the TL reports as `EXPIRED` keeps its name until it is revoked.
 
 ## 3. The Identity Certificate
 
-When a registrant submits a `version` and `identityCsrPEM`, the RA's Private CA issues an Identity Certificate. The binding runs through both artifacts:
+The authenticated owner authorizes the leaf for a specific registration. The RA MUST accept qualifying owner-supplied Identity Certificates. It MAY also offer issuance from a private CA against a signed PKCS#10 request. An external certificate may come from a public or private issuer accepted by the RA.
 
-- **The CSR MUST carry the registration's full ANSName as a `uniformResourceIdentifier` SAN.** The RA validates the CSR's URI SAN against the expected ANSName before signing; a CSR naming any other identifier is rejected. (Server CSRs differ: they carry the agent's FQDN as a DNS SAN, the TLS server-auth convention.)
-- **The issued certificate carries the same ANSName URI SAN**, with `digitalSignature` key usage and the `clientAuth` extended key usage — it is minted as a TLS client certificate — and a CA-configured validity window.
+### 3.1 Hostname coverage
 
-| Property | Value |
+For either certificate role, the RA MUST require a DNS subject alternative name (`dNSName`) matching the
+registration's `agentHost` under RFC 9525. This applies to admission, issuance and renewal. A wildcard
+matches one complete leftmost label. For example, `*.example.com` covers `agent.example.com` , but neither
+`example.com` nor `api.agent.example.com` . The Common Name and URI SANs cannot supply DNS coverage.
+
+Additional SANs are permitted. An `ans://` URI is optional. If an Identity Certificate or its CSR contains an ANS URI SAN, each such URI MUST match the registration's full ANSName. Compare the scheme and DNS host case-insensitively and require the complete ANSName form in §2.
+
+### 3.2 Certificate admission
+
+The RA MUST verify that an imported leaf is a currently valid end-entity certificate with a valid chain to an issuer accepted under its published policy. The owner may supply intermediates. A submitted chain cannot introduce a new trust anchor. The RA MUST check the public key's algorithm, strength and permitted use for at least one supported method in the requested role.
+
+For issuance the RA MUST validate the CSR signature and apply the same admission checks to
+the resulting certificate. The issuer MUST authorize every identity it certifies, including
+extra DNS names, wildcard names and workload URIs. It MUST omit or reject an unauthorized SAN.
+Proof for the registration host alone cannot authorize issuance for another identity.
+
+The RA MUST publish its supported keys, issuers, and policy for unavailable issuer-revocation information. At admission it MUST check available issuer revocation information and reject a known revoked leaf. If policy allows admission when issuer status is unavailable, the RA records `unknown`. This admission result is not an ongoing assertion of issuer status.
+
+| Intended use | Certificate requirements |
 | --- | --- |
-| Issuer | Private CA operated by the RA |
-| SAN type | `uniformResourceIdentifier` |
-| SAN value | The full ANSName (`ans://v{version}.{agentHost}`), validated against the CSR |
-| Key usage | `digitalSignature`; EKU `clientAuth` |
-| Purpose | Binds the certificate to a specific software version, presentable as a TLS client certificate |
+| Server TLS | The key, Key Usage and Extended Key Usage (EKU) must permit TLS server authentication. |
+| ANS-6 Method A (mTLS caller) | The key and its extensions must permit TLS client authentication under the peer's TLS policy. The peer must trust the chain for that purpose. |
+| ANS-6 Method B (DPoP caller) | P-256 signing key for ES256. If Key Usage is present, it must include `digitalSignature`. EKU may be absent or include `anyExtendedKeyUsage`, `serverAuth`, or `clientAuth`. |
 
-The Identity Certificate requires a URI SAN. The `ans://` scheme is syntactically valid per RFC 3986 §3.1 and permitted in URI SANs per RFC 5280 §4.2.1.6. CA/B Forum Baseline Requirements prohibit `uniformResourceIdentifier` SANs in publicly trusted server certificates (BR §7.1.2.7.12). A Public CA cannot issue this certificate. Only a Private CA, operating under its own issuance policy, can.
-Identity Certificates MUST NOT be brought-your-own (BYOC): a rogue CA could otherwise issue an Identity Certificate for `ans://v1.0.0.payments.example.com`, and the TL would seal it as if the RA had validated it. The registration request accepts no identity-certificate BYOC input — only a CSR.
+For Method B, the owner authorizes the request-signing key by registering the leaf for
+identity use. The verifier checks that binding in the TL's signed status token. A leaf
+with only `serverAuth` can identify the key, subject to any issuer restrictions on key
+reuse. The ANS binding does not extend the certificate's permitted purposes under
+[RFC 5280 §4.2.1.12](https://www.rfc-editor.org/rfc/rfc5280#section-4.2.1.12).
+
+A certificate with a SPIFFE URI and a matching DNS SAN can qualify. Its trust-domain name does not supply DNS coverage. Peers using an X.509-SVID for mTLS must also validate it under their SPIFFE trust policy. A certificate acceptable under the RA's admission policy can still be unsuitable for a particular peer or method.
+
+### 3.3 Authorization and key sharing
+
+The RA MUST bind the full leaf fingerprint to the registration and certificate role in signed evidence. An imported Identity Certificate is recorded as `X509-EXTERNAL`. Import establishes no organizational assurance.
+
+At a given RA, a public key currently authorized for identity use by one owner account MUST NOT also be
+admitted for identity use by another account. Compare the public key, including across different
+certificates containing that key. The RA may authorize the same key on several registrations of the same
+account and records whether the key was already authorized on another registration when admitted. Anyone
+holding a shared private key can authenticate for every registration that authorizes it. Published
+evidence need not identify the other registrations or their owners.
 
 ## 4. mTLS with Identity Certificates
 
-The RA's Private CA issues Identity Certificates that ANS-aware callers and callees present during the mTLS
-handshake — the `clientAuth` EKU (§3) is what makes the certificate presentable at the TLS layer. The
-handshake authenticates each party's ANSName, and a separate badge check (step 6 of the handshake sequence
-below) confirms the version sealed in the TL. The handshake itself runs between agents; ANS components issue
-and attest the certificates but are not in the connection path.
+For a caller using mTLS, the TLS handshake proves possession of the private key and the peer validates the
+certificate under its own TLS trust and purpose policy. The peer then verifies the caller's claimed
+registration and the presented leaf fingerprint against current ANS evidence as specified in
+[ANS-6](ans-6-agent-authentication.md). Neither DNS SAN coverage nor a successful TLS handshake selects a
+registration.
 
-### 4.1 Mutual TLS handshake
+A registration without an Identity Certificate can serve an ANS-authenticated endpoint using its Server Certificate. To authenticate as a caller under either ANS-6 method it first needs an authorized Identity Certificate. The same qualifying leaf can be registered separately for both roles.
 
-1. Caller sends `ClientHello`.
-2. Server returns Server Certificate plus `CertificateRequest`.
-3. Caller presents its Identity Certificate.
-4. Server verifies the caller's Identity Certificate against the ANS Private CA's published trust anchor.
-5. mTLS tunnel established. The caller knows the server's FQDN; the server knows the caller's ANSName.
-6. Caller verifies the server's versioned identity via `_ans-badge` TXT record or TL query.
-
-### 4.2 Handshake scenarios across registration shapes
-
-Steps 3 and 4 of the handshake sequence above require the party being authenticated to hold an Identity Certificate. Four scenarios cover the combinations:
-
-- **Identity-bearing callee, identity-bearing caller.** Standard mTLS. Both parties present Identity Certificates and verify the other against the ANS Private CA. The caller verifies the server's fingerprint at step 6 against the sealed badge; the server learns the caller's ANSName.
-- **Server-Certificate-only callee, identity-bearing caller.** Steps 3 and 4 run for the caller: the callee verifies the caller's Identity Certificate against the ANS Private CA. The callee authenticates itself via its Server Certificate only; the caller verifies the server's identity at step 6 against the badge sealed for the registration.
-- **Identity-bearing callee, Server-Certificate-only caller.** Steps 3 and 4 collapse: the caller has no
-  Identity Certificate to present, so step 5 establishes a server-authenticated TLS session rather than mTLS.
-  The callee authenticates via its Server and Identity Certificates; the caller is anonymous at the TLS layer
-  and MUST authenticate through application-layer means (API key, OAuth, delegation token).
-- **Both Server-Certificate-only.** Both parties authenticate via Server Certificates only; the session is server-authenticated TLS with no ANS Identity Certificate on either side. Step 6 (badge or TL verification) still runs on the callee.
-
-DANE (`_443._tcp` TLSA) remains an optional additional pinning check across all scenarios.
-
-The combination a callee presents is fixed at registration ([ANS-1
-§7.2](ans-1-registration.md#72-registrations-without-an-identity-certificate)): a registration created
-without an Identity CSR cannot add an Identity Certificate later, and an identity-bearing registration rolls
-its certificate via rotation without changing the combination. Callers therefore learn a stable
-authentication shape from the sealed badge and do not need to re-discover the agent across certificate rolls.
+Callers can also use DANE at the connection port ([ANS-6 §5.3](ans-6-agent-authentication.md#53-danetlsa-optional-both-tiers)).
 
 ## 5. Conformance
 
-A conformant ANS-2 implementation:
-
-1. Constructs ANSNames per §2 with the documented length limits enforced.
-2. Validates that an Identity CSR carries the registration's full ANSName as a `uniformResourceIdentifier` SAN before signing, and rejects identity-certificate BYOC input.
-3. Issues Identity Certificates that carry the ANSName in a `uniformResourceIdentifier` SAN with the `clientAuth` EKU.
-4. Supports the mTLS handshake semantics for caller-side and callee-side roles across the four authentication shapes named above.
+A conformant implementation constructs and parses both ANSName forms under §2, enforces the host, uniqueness and coexistence rules, applies the certificate admission rules in §3 throughout the certificate lifecycle, and verifies current role-specific bindings under ANS-6.
 
 ## 6. Security considerations
 
-### 6.1 Identity Certificate forgery
-
-A rogue CA cannot impersonate the RA's Private CA without compromising the Private CA's signing key. BYOC Identity Certificates are prohibited (per §3): BYOC would let the AHP bring an Identity Certificate the RA had not validated key possession for, so the RA would seal whatever was submitted and a versioned registration would no longer prove that the actor controlling the version controls the
-binding.
+Authorization is scoped to the entire certificate. Renewing a leaf changes its fingerprint even when the
+key is reused. A historical registration receipt cannot show that the credential remains authorized.
+Retirement removes the ANS binding and does not revoke an external certificate at its issuer. A peer
+applying TLS issuer-revocation policy may therefore reject a certificate while its ANS binding is still
+present.
 
 ## 7. References
 
 - ANS-1 specification: [`ans-1-registration.md`](ans-1-registration.md). Registration aggregate, lifecycle.
-- ANS-3 specification: [`ans-3-dns-publication.md`](ans-3-dns-publication.md). Per-version DNS records.
+- ANS-3 specification: [`ans-3-dns-publication.md`](ans-3-dns-publication.md). DNS publication per registration.
 - ANS-4 specification: [`ans-4-transparency.md`](ans-4-transparency.md). Sealed events, badge endpoint.
 - [RFC 3986](https://www.rfc-editor.org/rfc/rfc3986) URI generic syntax (`ans://` scheme validity).
 - [RFC 5280](https://www.rfc-editor.org/rfc/rfc5280) X.509 (URI SANs, revocation).
+- [RFC 9525](https://www.rfc-editor.org/rfc/rfc9525) Service identity and DNS wildcard matching.
 - [RFC 8555](https://www.rfc-editor.org/rfc/rfc8555) ACME (FQDN domain-control proof).

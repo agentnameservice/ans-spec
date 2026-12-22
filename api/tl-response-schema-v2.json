@@ -17,8 +17,8 @@
           "type": "string"
         },
         "version": {
-          "description": "Semantic version of the agent",
-          "pattern": "^v\\d+\\.\\d+\\.\\d+$",
+          "description": "Agent version as signed. Sealed events use both bare and v-prefixed versions.",
+          "pattern": "^v?\\d+\\.\\d+\\.\\d+$",
           "type": "string"
         }
       },
@@ -29,6 +29,14 @@
       "type": "object"
     },
     "Attestations": {
+      "not": {
+        "anyOf": [
+          { "required": ["identityCert"] },
+          { "required": ["serverCert"] },
+          { "required": ["validIdentityCerts"] },
+          { "required": ["validServerCerts"] }
+        ]
+      },
       "properties": {
         "dnsRecordsProvisioned": {
           "description": "DNS records provisioned for the agent",
@@ -47,7 +55,7 @@
           "type": "string"
         },
         "identityCerts": {
-          "description": "Valid identity certificates for this agent version at event time",
+          "description": "Identity certificate evidence at event time. A renewal includes all valid overlap, or the last-expiring certificate if the required group has lapsed.",
           "items": {
             "$ref": "#/definitions/CertificateExtended"
           },
@@ -62,14 +70,13 @@
           "type": "object"
         },
         "serverCerts": {
-          "description": "Valid server certificates for this agent version at event time",
+          "description": "Server certificate evidence at event time. A renewal includes all valid overlap, or the last-expiring certificate if the group has lapsed.",
           "items": {
             "$ref": "#/definitions/CertificateExtended"
           },
           "type": "array"
         }
       },
-      "required": [],
       "type": "object"
     },
     "CertificateExtended": {
@@ -88,6 +95,7 @@
         "type": {
           "description": "Type of certificate",
           "enum": [
+            "X509-DV-CLIENT",
             "X509-DV-SERVER",
             "X509-EV-CLIENT",
             "X509-EV-SERVER",
@@ -114,9 +122,10 @@
           "type": "string"
         },
         "type": {
-          "description": "DNS record type",
+          "description": "DNS record type. TLSA is retained for reading historical events.",
           "enum": [
             "HTTPS",
+            "SVCB",
             "TLSA",
             "TXT"
           ],
@@ -126,6 +135,7 @@
       "type": "object"
     },
     "Event": {
+      "description": "Sealed event as read from the log. Historical renewals can contain incomplete evidence. New submissions follow the ingest requirements in ANS-1 §6.3 and the TL OpenAPI.",
       "properties": {
         "agent": {
           "$ref": "#/definitions/Agent"
@@ -155,7 +165,7 @@
           "type": "string"
         },
         "expiresAt": {
-          "description": "Certificate expiration timestamp (ISO 8601)",
+          "description": "Registration expiry for this snapshot, the earliest of the latest certificate expirations in its required groups (RFC 3339).",
           "format": "date-time",
           "type": "string"
         },
@@ -165,11 +175,11 @@
           "type": "string"
         },
         "raId": {
-          "description": "Registration Authority identifier",
+          "description": "Identifier of the RA instance that signed this event.",
           "type": "string"
         },
         "renewalStatus": {
-          "description": "Status of certificate renewal",
+          "description": "New server renewal and identity rotation events carry SUCCESS. Historical sealed entries can omit this field or record PENDING or FAILED.",
           "enum": [
             "FAILED",
             "PENDING",
@@ -210,8 +220,6 @@
         "ansName",
         "eventType",
         "agent",
-        "attestations",
-        "issuedAt",
         "raId",
         "timestamp"
       ],
