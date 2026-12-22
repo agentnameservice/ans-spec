@@ -5,12 +5,9 @@ Audience: implementers of ANS registration, discovery and verification
 
 ## 1. Scope
 
-An ANSName identifies a registration for a service at a verified DNS hostname. The operator
-chooses at registration whether the name includes a software version (§2). Either form can serve
-an endpoint with a Server Certificate alone. An owner may authorize an Identity Certificate at
-registration or later to authenticate outbound calls. Certificate changes preserve the
-registration's name and identifier. ANS-1 defines
-[registration and lifecycle operations](ans-1-registration.md).
+An ANSName identifies a registration under a verified DNS hostname.
+[Services and outbound-only callers](ans-1-registration.md#31-service-and-outbound-only-registrations)
+can use names with or without a version. Certificate changes preserve the name and ID.
 
 ## 2. The ANSName
 
@@ -38,7 +35,7 @@ For example, `v1.2.3.example.com` can be registered with an explicit version, wh
 Use the canonical FQDN from the [fqdn profile](identity-profiles/fqdn.md), in lowercase ASCII
 with no trailing dot. The host has at least two labels and at most 253 octets. Each label is
 1–63 octets of letters, digits or hyphens and begins and ends with a letter or digit.
-These limits apply to the operational host before adding the scheme and optional version.
+These limits apply to the registered host before adding the scheme and optional version.
 
 ### 2.2 Release information
 
@@ -148,7 +145,10 @@ registration and the presented leaf fingerprint against current ANS evidence as 
 [ANS-6](ans-6-agent-authentication.md). Neither DNS SAN coverage nor a successful TLS handshake selects a
 registration.
 
-A registration without an Identity Certificate can serve an ANS-authenticated endpoint using its Server Certificate. To authenticate as a caller under either ANS-6 method it first needs an authorized Identity Certificate. The same qualifying leaf can be registered separately for both roles.
+A service can use its Server Certificate without an Identity Certificate. All callers
+need an authorized Identity Certificate. A service can authorize the same qualifying
+leaf separately for both roles. An outbound-only registration can authorize that leaf
+only for the caller role.
 
 Callers can also use DANE at the connection port ([ANS-6 §5.3](ans-6-agent-authentication.md#53-danetlsa-optional-both-tiers)).
 

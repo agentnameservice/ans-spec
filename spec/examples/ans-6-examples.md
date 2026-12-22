@@ -232,3 +232,23 @@ empty-content value are computed fixtures. Assuming the other authentication che
 | Empty | A.5's 46 octets | Reject — content added |
 | Any, with the digest claim omitted | Any | Reject — missing required claim |
 | A.5's 46 octets | The same content carried with chunked transfer coding | Pass — chunk framing is excluded from the digest |
+
+## A.8 Outbound-only caller
+
+The [signed example](outbound-only-v3.json) continues the
+[support agent registration](ans-1-examples.md#a8-outbound-only-registration).
+Use the fixture's `verifyAt` time and `tlRootKey` as the trusted log key. Configure
+the partner's HTTPS authority as `partner.example.net` and start with an empty replay
+cache. The example RA trusts the test CA in `identityCaPEM` and permits admission
+when issuer revocation information is unavailable. Only public test material is included.
+
+1. For the enrollment check, verify the detached signature over the JCS encoding of
+   `ingest.body` with `raPublicKeySpkiBase64`. The receipt contains this event in a
+   one-leaf tree. Compare the computed root with the signed `checkpoint`.
+2. For the partner check, use `request.body` as UTF-8 without a trailing newline.
+   Verify the three authentication headers under [ANS-6 §7.4](../ans-6-agent-authentication.md#74-verification-procedure).
+   The receipt lists the leaf in `identityCerts` and omits `serverCerts`. The status
+   token lists its fingerprint in `validIdentityCerts` (key 6) and omits keys 7 and 8.
+3. The first request authenticates `ans://support.ops.example.com` at the log and
+   registration ID in `expected`. Replaying it fails. The same evidence cannot
+   authenticate a server because the token has no server fingerprint.

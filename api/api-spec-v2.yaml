@@ -26,9 +26,9 @@ info:
     authenticated caller owns the requested agent.
 
     **Resolution removed:** `POST /v1/agents/resolution` is not carried forward
-    to v2. The `_ans` DNS TXT record already contains agent endpoints, making
-    this endpoint redundant. Consumers needing discovery should use the
-    registered agents search service (`/v1/ans/registered-agents`).
+    to v2. Consumers can discover services through ANS-3 or the registered
+    agents search service (`/v1/ans/registered-agents`). An outbound-only
+    registration appears in its owner's list and has no discoverable endpoint.
 
     ## Deprecation of v1
 
@@ -174,8 +174,11 @@ paths:
         - Registration
       summary: Register a new agent with the ANS
       description: |
-        Supply exactly one server CSR or server leaf. The owner may also authorize an
-        identity leaf, request private identity issuance where offered, or omit both.
+        A server CSR or leaf registers a service. Supply at least one
+        endpoint. The identity credential is optional.
+        Without a server CSR or leaf, the registration is outbound-only.
+        Supply one identity CSR or leaf and no endpoints or discovery profiles.
+        Invalid combinations return 422.
         The RA reuses eligible owner-account domain proof under ANS-1 §4.2.1 and
         returns any outstanding validation, issuance, or DNS steps.
       operationId: registerAgent
@@ -212,7 +215,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '422':
-          description: Invalid registration request
+          description: Invalid or unsupported registration request
           content:
             application/json:
               schema:
@@ -280,8 +283,10 @@ paths:
         Available to the owner of a pending or activated, unrevoked registration,
         including during certificate lapse. The target defaults to the agent host.
         DNS-01 may target a DNS ancestor other than a public suffix. HTTP-01 may
-        target only the agent host. Follow the challenge using verify-acme and
-        its validationId. Existing proof remains usable up to its own deadline.
+        target only the agent host of a service. Outbound-only registrations
+        require DNS_01.
+        Complete the challenge using verify-acme and its validationId.
+        Existing proof remains usable up to its own deadline.
       operationId: startDomainValidation
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
@@ -412,6 +417,7 @@ paths:
       summary: Verify DNS records configured
       description: |
         Verifies that all required DNS records have been configured correctly.
+        An outbound-only registration requires only the _ans-badge TXT value.
         The RA commits ACTIVE only after the Transparency Log acknowledges
         sealing the signed AGENT_REGISTERED event.
       operationId: verifyDnsRecords
@@ -562,7 +568,9 @@ paths:
       tags:
         - Certificate Management
       summary: Get agent's server certificates
-      description: Retrieves all TLS server certificates for the specified agent.
+      description: |
+        Returns the registration's server certificates. The list is empty
+        for an outbound-only registration.
       operationId: getAgentServerCertificates
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
@@ -604,7 +612,8 @@ paths:
         - Certificate Management
       summary: Submit server certificate CSR
       description: |
-        Submits a CSR for the agent's server certificate.
+        Submits a CSR for a service's server certificate.
+        An outbound-only registration returns 422 before issuance starts.
         The response contains a `csrId` matching `CertificateResponse.csrId`.
         Authorization of the issued leaf requires eligible domain proof.
       operationId: submitServerCsr
@@ -644,7 +653,7 @@ paths:
         '409':
           $ref: '#/components/responses/DomainValidationRequired'
         '422':
-          description: Invalid CSR
+          description: Invalid CSR or outbound-only registration
           content:
             application/json:
               schema:
@@ -662,8 +671,9 @@ paths:
         - Certificate Management
       summary: Submit server certificate renewal
       description: |
-        Supply a CSR or imported server leaf, including to restore a registration
-        with no usable server binding. The RA checks the owner's current domain
+        Supply a CSR or imported server leaf, including to restore a service
+        with no usable server binding. An outbound-only registration returns
+        422 before renewal starts. The RA checks the owner's current domain
         proof and returns any remaining issuer or validation steps. Only one server
         renewal may be pending per registration. A completed renewal commits the
         new binding and its signed AGENT_RENEWED event together. Verifiers can use
@@ -984,6 +994,8 @@ paths:
         Withdraw only this registration's identity binding, including its last one.
         A known retired binding is idempotent. Current domain proof is not required.
         An empty identity set leaves no authorized ANS caller credential.
+        For an outbound-only registration the TL reports EXPIRED once the
+        last retirement seals, until a usable replacement is published.
       operationId: retireIdentityCertificate
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
@@ -1007,9 +1019,10 @@ paths:
       tags: [Certificate Management]
       summary: Retire one server certificate binding
       description: |
-        Withdraw only this registration's server binding, including its last one.
+        Withdraw one server binding from this service. If retirement would
+        leave no valid server certificate, the RA returns 409 without making
+        a change. Add a replacement first or revoke the registration.
         A known retired binding is idempotent. Current domain proof is not required.
-        An empty server set makes current status EXPIRED until a replacement is published.
       operationId: retireServerCertificate
       parameters:
         - $ref: '#/components/parameters/AgentIdPath'
@@ -1024,7 +1037,9 @@ paths:
         '404':
           description: Unknown registration or fingerprint for this role
         '409':
-          description: Registration is terminal
+          description: |
+            Registration is terminal or no valid server certificate would
+            remain.
         '422':
           description: Invalid fingerprint
 
@@ -1625,6 +1640,7 @@ components:
                 format: date-time
               endpoints:
                 type: array
+                description: Empty for an outbound-only registration.
                 items:
                   $ref: '#/components/schemas/AgentEndpoint'
               links:
@@ -1692,7 +1708,10 @@ components:
 
     AgentRegistrationRequest:
       type: object
-      description: An omitted version selects the versionless ANSName under ANS-2.
+      description: |
+        An omitted version selects the versionless ANSName under ANS-2.
+        The server input determines the registration at creation (ANS-1 §3.1).
+        An invalid input is never treated as omitted.
       anyOf:
         - required: [version]
         - properties:
@@ -1718,40 +1737,57 @@ components:
         discoveryProfiles:
           type: array
           description: |
-            DNS discovery profiles from ANS-3 section 6.1. An omitted or empty
-            list selects ANS_DNSAID. Repeating a profile selects it once.
+            For a service an omitted or empty list selects ANS_DNSAID.
+            For outbound-only registrations omit this field or supply [].
+            Repeating a profile selects it once.
           items: { type: string }
           example: [ANS_TXT]
         endpoints:
           type: array
-          minItems: 1
           items:
             $ref: '#/components/schemas/AgentEndpoint'
         identityCertificatePEM:
           type: string
+          minLength: 1
           description: PEM-encoded identity leaf authorized by the owner.
         identityCertificateChainPEM:
           type: string
           description: Optional intermediate certificates for the imported identity leaf.
         serverCsrPEM:
           type: string
+          minLength: 1
         serverCertificatePEM:
           type: string
+          minLength: 1
         serverCertificateChainPEM:
           type: string
         identityCsrPEM:
           type: string
-          description: Optional. Requests an Identity Certificate from a private CA.
+          minLength: 1
+          description: Requests an Identity Certificate from a private CA.
       required:
         - agentDisplayName
         - agentHost
-        - endpoints
-      allOf:
-        - oneOf:
+      oneOf:
+        - required: [endpoints]
+          properties:
+            endpoints: {minItems: 1}
+          oneOf:
             - required: [serverCsrPEM]
             - required: [serverCertificatePEM]
-        - not:
+          not:
             required: [identityCsrPEM, identityCertificatePEM]
+        - properties:
+            endpoints: {maxItems: 0}
+            discoveryProfiles: {maxItems: 0}
+          oneOf:
+            - required: [identityCsrPEM]
+            - required: [identityCertificatePEM]
+          not:
+            anyOf:
+              - required: [serverCsrPEM]
+              - required: [serverCertificatePEM]
+      allOf:
         - $ref: '#/components/schemas/ServerChainRequiresLeaf'
         - $ref: '#/components/schemas/IdentityChainRequiresLeaf'
 
@@ -1825,6 +1861,7 @@ components:
           maxLength: 253
         endpoints:
           type: array
+          description: Empty for an outbound-only registration.
           items:
             $ref: '#/components/schemas/AgentEndpoint'
         ansName:
